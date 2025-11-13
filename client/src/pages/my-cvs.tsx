@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { type CV, type Analysis } from "@shared/schema";
-import { Plus, FileText, Edit, Trash2, Download, History, Search, FileSearch } from "lucide-react";
+import { Plus, FileText, Edit, Trash2, Download, History, Search, FileSearch, AlertCircle } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -18,9 +18,15 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useState } from "react";
 import { format } from "date-fns";
 import { ViewAnalysesModal } from "@/components/view-analyses-modal";
+
+type CVWithAnalyses = CV & {
+  latestAnalysis: Analysis | null;
+  analysisCount: number;
+};
 
 export default function MyCVs() {
   const [, setLocation] = useLocation();
@@ -31,17 +37,16 @@ export default function MyCVs() {
   const [viewAnalysesModalOpen, setViewAnalysesModalOpen] = useState(false);
   const [selectedCvId, setSelectedCvId] = useState<string | null>(null);
 
-  const { data: cvs, isLoading } = useQuery<CV[]>({
-    queryKey: ["/api/cvs"],
-  });
-
-  // Fetch analyses for each CV to show latest analysis info
-  const cvsWithAnalyses = cvs?.map(cv => {
-    const { data: analyses } = useQuery<Analysis[]>({
-      queryKey: ["/api/cvs", cv.id, "analyses"],
-      enabled: !!cv.id,
-    });
-    return { ...cv, analyses: analyses || [] };
+  // Fetch CVs with analyses in a single request
+  const { data: cvs, isLoading, error } = useQuery<CVWithAnalyses[]>({
+    queryKey: ["/api/cvs", { includeAnalyses: true }],
+    queryFn: async () => {
+      const response = await fetch('/api/cvs?includeAnalyses=true', {
+        credentials: 'include',
+      });
+      if (!response.ok) throw new Error('Failed to fetch CVs');
+      return response.json();
+    },
   });
 
   const deleteMutation = useMutation({
@@ -121,7 +126,7 @@ export default function MyCVs() {
     return "destructive";
   };
 
-  const filteredCVs = cvsWithAnalyses?.filter((cv) => {
+  const filteredCVs = cvs?.filter((cv: CVWithAnalyses) => {
     if (!searchQuery) return true;
     const query = searchQuery.toLowerCase();
     return (
@@ -157,6 +162,16 @@ export default function MyCVs() {
           </Button>
         </div>
 
+        {/* Error State */}
+        {error && (
+          <Alert variant="destructive">
+            <AlertCircle className="h-4 w-4" />
+            <AlertDescription>
+              Failed to load CVs. Please try refreshing the page.
+            </AlertDescription>
+          </Alert>
+        )}
+
         {/* Search */}
         <div className="relative max-w-md">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
@@ -190,9 +205,9 @@ export default function MyCVs() {
           </Card>
         ) : (
           <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-            {filteredCVs.map((cv) => {
-              const latestAnalysis = cv.analyses?.[0];
-              const analysisCount = cv.analyses?.length || 0;
+            {filteredCVs.map((cv: CVWithAnalyses) => {
+              const latestAnalysis = cv.latestAnalysis;
+              const analysisCount = cv.analysisCount || 0;
 
               return (
                 <Card key={cv.id} className="hover-elevate" data-testid={`card-cv-${cv.id}`}>

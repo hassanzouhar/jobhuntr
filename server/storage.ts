@@ -10,7 +10,7 @@ import {
   type InsertCV,
 } from "@shared/schema";
 import { db } from "./db";
-import { eq, desc, and } from "drizzle-orm";
+import { eq, desc, and, sql } from "drizzle-orm";
 
 export interface IStorage {
   // User operations (required for Replit Auth)
@@ -28,6 +28,7 @@ export interface IStorage {
   // CV operations
   createCV(cv: InsertCV): Promise<CV>;
   getCVsByUser(userId: string): Promise<CV[]>;
+  getCVsWithAnalyses(userId: string): Promise<Array<CV & { latestAnalysis: Analysis | null; analysisCount: number }>>;
   getCV(id: string, userId: string): Promise<CV | undefined>;
   updateCV(id: string, userId: string, updates: Partial<InsertCV>): Promise<CV>;
   deleteCV(id: string, userId: string): Promise<void>;
@@ -124,6 +125,47 @@ export class DatabaseStorage implements IStorage {
       .from(cvs)
       .where(eq(cvs.userId, userId))
       .orderBy(desc(cvs.updatedAt));
+  }
+
+  async getCVsWithAnalyses(userId: string): Promise<Array<CV & { latestAnalysis: Analysis | null; analysisCount: number }>> {
+    // First get all CVs
+    const userCVs = await this.getCVsByUser(userId);
+    
+    if (userCVs.length === 0) {
+      return [];
+    }
+    
+    // Get all analyses for user's CVs in one query
+    const cvIds = userCVs.map(cv => cv.id);
+    const allAnalyses = await db
+      .select()
+      .from(analyses)
+      .where(
+        and(
+          eq(analyses.userId, userId),
+          // Use SQL IN clause to get all analyses for all CVs at once
+          sql`${analyses.cvId} IN ${sql.raw(`(${cvIds.map(id => `'${id}'`).join(',')})`)}` 
+        )
+      )
+      .orderBy(desc(analyses.createdAt));
+    
+    // Group analyses by CV and get latest + count
+    const analysesByCv = new Map<string, Analysis[]>();
+    for (const analysis of allAnalyses) {
+      if (analysis.cvId) {
+        if (!analysesByCv.has(analysis.cvId)) {
+          analysesByCv.set(analysis.cvId, []);
+        }
+        analysesByCv.get(analysis.cvId)!.push(analysis);
+      }
+    }
+    
+    // Combine CVs with their analysis data
+    return userCVs.map(cv => ({
+      ...cv,
+      latestAnalysis: analysesByCv.get(cv.id)?.[0] || null,
+      analysisCount: analysesByCv.get(cv.id)?.length || 0,
+    }));
   }
 
   async getCV(id: string, userId: string): Promise<CV | undefined> {

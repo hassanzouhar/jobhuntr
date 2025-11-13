@@ -805,8 +805,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/cvs", isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
-      const cvs = await storage.getCVsByUser(userId);
-      res.json(cvs);
+      const includeAnalyses = req.query.includeAnalyses === 'true';
+      
+      if (includeAnalyses) {
+        // Fetch all CVs with their analyses in a single optimized query
+        const cvsWithAnalyses = await storage.getCVsWithAnalyses(userId);
+        res.json(cvsWithAnalyses);
+      } else {
+        const cvs = await storage.getCVsByUser(userId);
+        res.json(cvs);
+      }
     } catch (error) {
       console.error("Error fetching CVs:", error);
       res.status(500).json({ message: "Failed to fetch CVs" });
