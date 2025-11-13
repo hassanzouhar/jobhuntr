@@ -87,6 +87,9 @@ export default {
         serif: ["var(--font-serif)"],
         mono: ["var(--font-mono)"],
       },
+      fontSize: {
+        'score': ['4.5rem', { lineHeight: '1', fontWeight: '700' }],
+      },
       keyframes: {
         "accordion-down": {
           from: { height: "0" },
