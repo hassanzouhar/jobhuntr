@@ -1,0 +1,155 @@
+Ah! Got it — you want the PRD / functional spec written in the style of an Agent.md for developers, meaning structured, actionable instructions for building the web app rather than describing a Codex agent. I can rewrite it that way. Here’s a draft:
+
+⸻
+
+Agent.md — JobHuntr.co Web App Development Spec
+
+Purpose: This document defines the development instructions for JobHuntr.co — a web app for CV uploading, ATS analysis, and job posting matching. Written in structured, agent-style instructions for dev teams.
+
+⸻
+
+1. High-Level Description
+
+Goal:
+Enable users to upload, paste, or link their CV (LinkedIn) and optionally paste a job posting, then receive:
+	•	ATS compatibility analysis (score + actionable insights)
+	•	Match score against job posting
+	•	AI-generated improvement suggestions
+
+Key Outputs per CV Analysis:
+	•	ats_score (0–100)
+	•	match_score (0–100, if job posting provided)
+	•	strengths (list of actionable items)
+	•	weaknesses (list of actionable items)
+	•	prompts (AI suggestions for improvement)
+	•	keywords (with frequency and relevance)
+	•	raw_parse (optional structured CV sections)
+
+⸻
+
+2. Core Features / Instructions
+
+2.1 CV Input
+	•	Allow multiple input methods:
+	•	File upload (.pdf, .docx, .txt)
+	•	Copy/paste text
+	•	LinkedIn profile URL
+	•	Validate file type and size on client side
+	•	Parse file to text (PDF: pdf-parse, DOCX: mammoth or similar)
+
+2.2 ATS Analysis
+	•	Rule-based checks:
+	•	Presence of standard sections (Contact, Summary, Experience, Education, Skills)
+	•	Format issues (tables, columns, images)
+	•	LLM-based evaluation:
+	•	Keyword coverage
+	•	Readability, clarity, metrics in bullets
+	•	Compute ats_score (0–100), with configurable weight per component:
+	•	Sections: 25%
+	•	Format compatibility: 20%
+	•	Keywords: 30%
+	•	Readability: 15%
+	•	File metadata: 10%
+
+2.3 Job Posting Match
+	•	Allow user to paste job description
+	•	Tokenize CV sections and job posting
+	•	Compute embeddings (OpenAI embeddings or local alternative)
+	•	Compute cosine similarity per section → match_score (0–100)
+	•	Highlight missing keywords / skills
+
+2.4 AI Suggestions (Prompts)
+	•	Generate actionable suggestions:
+	•	Rewrite summary to match posting
+	•	Improve bullet points to include metrics
+	•	Suggest keywords from job posting
+	•	Store suggestions as JSON objects with id, label, and prompt
+
+2.5 History & Comparison (Future)
+	•	Store past analyses per user
+	•	Compare ATS score and match score over time
+	•	Optional: export PDF report
+
+⸻
+
+3. Frontend Instructions
+	•	Stack: React (Next.js), TypeScript, TailwindCSS
+	•	UI Components:
+	•	CV Input component (upload / paste / LinkedIn)
+	•	ATS Score gauge
+	•	Match Score gauge
+	•	Strengths / Weaknesses cards
+	•	Prompts list with copy/export functionality
+	•	Optional: Drag-and-drop file upload, preview parsed text
+	•	UX:
+	•	Real-time validation and parsing feedback
+	•	Clear actionable recommendations
+
+⸻
+
+4. Backend Instructions
+	•	Stack: Node.js / Next.js API routes or Express
+	•	Services:
+	1.	CV Parser: extract text from uploaded files or LinkedIn
+	2.	ATS Scoring Engine: rule-based + LLM scoring
+	3.	Match Analysis Engine: embedding-based comparison
+	4.	AI Prompt Generator: generate improvement suggestions
+	•	Database: Supabase / Firebase
+	•	Users table
+	•	Analyses table (CV text, job text, scores, strengths/weaknesses, prompts, timestamps)
+
+⸻
+
+5. API Design (Internal)
+
+Endpoint: /api/analyse
+	•	Request:
+
+{
+  "cv_text": "...",
+  "file_type": "pdf|docx|txt",
+  "job_posting_text": "... (optional)",
+  "options": {
+    "include_raw_parse": true,
+    "language": "en"
+  }
+}
+
+	•	Response:
+
+{
+  "ats_score": 87,
+  "match_score": 72,
+  "strengths": ["Clear role titles", "Quantified achievements"],
+  "weaknesses": ["Missing skills list", "Table layout may break ATS"],
+  "prompts": [{"id":"p1","label":"Rewrite summary","prompt":"Rewrite summary to match job posting"}],
+  "keywords": [{"term":"product management","count":3,"relevance":0.92}],
+  "raw_parse": { "contact": {...}, "experience": [...] }
+}
+
+
+⸻
+
+6. Testing & QA
+	•	Unit tests for CV parsing (PDF/DOCX with tables, columns, images)
+	•	Integration tests for ATS scoring + match
+	•	Regression tests for expected score outputs
+	•	Error handling: fallback for parsing errors, invalid files, LinkedIn fetch failure
+
+⸻
+
+7. Deployment & Performance
+	•	Containerized (Docker) backend + serverless frontend
+	•	Target latency:
+	•	Text-only CV: <1.2s
+	•	PDF/DOCX parsing: <3s
+	•	Soft rate limit: 60 requests/min/user
+	•	Hard rate limit: 600 requests/min global
+
+⸻
+
+This version is structured exactly like an Agent.md but gives clear instructions for development of the web app, not the agent itself.
+
+I can also make a visual flowchart / component map for developers showing all components, API calls, and data flow if you want — this often makes dev handoff much faster.
+
+Do you want me to create that next?
