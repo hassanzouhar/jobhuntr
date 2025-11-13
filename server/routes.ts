@@ -524,8 +524,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
           // Consume the credit or free analysis
           const consumption = await creditsService.consumeAnalysis(userId, analysisId);
           
-          // Add usage info to response
+          // Add usage info and analysisId to response
           const updatedUsage = await creditsService.getOrCreateUsage(userId);
+          (response as any).analysisId = analysisId;
           (response as any).usageInfo = {
             usedFree: consumption.usedFree,
             freeAnalysesRemaining: 10 - updatedUsage.freeAnalysesUsed,
@@ -705,7 +706,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/cvs/parse-and-save", isAuthenticated, async (req, res) => {
     try {
       const userId = (req.user as any)?.claims?.sub;
-      const { cvText, name } = req.body;
+      const { cvText, name, analysisId } = req.body;
 
       if (!cvText || !name || cvText.trim().length === 0) {
         return res.status(400).json({ message: "CV text and name are required" });
@@ -731,6 +732,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
         userId,
         rawText: cvText,
       });
+
+      // If analysisId provided, link the analysis to this CV
+      if (analysisId) {
+        try {
+          await storage.linkAnalysisToCV(analysisId, savedCV.id, userId);
+        } catch (linkError) {
+          console.error("Error linking analysis to CV:", linkError);
+          // Don't fail the whole request if linking fails
+        }
+      }
 
       res.json(savedCV);
     } catch (error: any) {
