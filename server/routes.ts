@@ -284,6 +284,91 @@ const upload = multer({
   },
 });
 
+// Helper function to convert structured CV to text
+function formatCVAsText(cv: any): string {
+  let text = `${cv.name || 'Untitled CV'}\n\n`;
+  
+  // Contact Info - guard against missing contactInfo
+  if (cv.contactInfo) {
+    text += `Contact Information:\n`;
+    if (cv.contactInfo.fullName) text += `${cv.contactInfo.fullName}\n`;
+    if (cv.contactInfo.email) text += `Email: ${cv.contactInfo.email}\n`;
+    if (cv.contactInfo.phone) text += `Phone: ${cv.contactInfo.phone}\n`;
+    if (cv.contactInfo.linkedin) text += `LinkedIn: ${cv.contactInfo.linkedin}\n`;
+    if (cv.contactInfo.location) text += `Location: ${cv.contactInfo.location}\n`;
+    text += '\n';
+  }
+  
+  // Profile
+  if (cv.profile && cv.profile.trim()) {
+    text += `Profile:\n${cv.profile}\n\n`;
+  }
+  
+  // Experience - guard against undefined/empty arrays
+  if (Array.isArray(cv.experiences) && cv.experiences.length > 0) {
+    text += `Work Experience:\n`;
+    cv.experiences.forEach((exp: any) => {
+      if (!exp) return; // Skip null/undefined entries
+      text += `${exp.title || 'Position'} at ${exp.company || 'Company'}\n`;
+      if (exp.location) text += `${exp.location}\n`;
+      if (exp.dateRange) text += `${exp.dateRange}\n`;
+      if (Array.isArray(exp.bullets) && exp.bullets.length > 0) {
+        exp.bullets.forEach((bullet: string) => {
+          if (bullet && bullet.trim()) text += `• ${bullet}\n`;
+        });
+      }
+      text += '\n';
+    });
+  }
+  
+  // Education - guard against undefined/empty arrays
+  if (Array.isArray(cv.education) && cv.education.length > 0) {
+    text += `Education:\n`;
+    cv.education.forEach((edu: any) => {
+      if (!edu) return; // Skip null/undefined entries
+      text += `${edu.degree || 'Degree'}\n`;
+      text += `${edu.school || 'Institution'}`;
+      if (edu.years) text += ` | ${edu.years}`;
+      text += '\n\n';
+    });
+  }
+  
+  // Skills - guard against undefined/empty arrays
+  if (Array.isArray(cv.skills) && cv.skills.length > 0) {
+    const validSkills = cv.skills.filter((s: string) => s && s.trim());
+    if (validSkills.length > 0) {
+      text += `Skills:\n`;
+      text += validSkills.join(', ');
+      text += '\n\n';
+    }
+  }
+  
+  // Certifications - guard against undefined/empty arrays
+  if (Array.isArray(cv.certifications) && cv.certifications.length > 0) {
+    const validCerts = cv.certifications.filter((c: string) => c && c.trim());
+    if (validCerts.length > 0) {
+      text += `Certifications:\n`;
+      validCerts.forEach((cert: string) => {
+        text += `• ${cert}\n`;
+      });
+      text += '\n';
+    }
+  }
+  
+  // Languages - guard against undefined/empty arrays
+  if (Array.isArray(cv.languages) && cv.languages.length > 0) {
+    const validLangs = cv.languages.filter((l: string) => l && l.trim());
+    if (validLangs.length > 0) {
+      text += `Languages:\n`;
+      validLangs.forEach((lang: string) => {
+        text += `• ${lang}\n`;
+      });
+    }
+  }
+  
+  return text.trim() + '\n'; // Ensure consistent ending
+}
+
 export async function registerRoutes(app: Express): Promise<Server> {
   // Setup authentication
   await setupAuth(app);
@@ -301,7 +386,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Analysis endpoint - check credits before allowing analysis
-  app.post("/api/analyze", upload.single("file"), async (req, res) => {
+  // Use upload.fields to parse both file and body fields (cvId, cvText, jobPostingText)
+  app.post("/api/analyze", upload.fields([{ name: 'file', maxCount: 1 }]), async (req, res) => {
     try {
       // Check if user is authenticated
       const isAuth = req.isAuthenticated && req.isAuthenticated();
@@ -327,10 +413,28 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       let cvText = "";
       
-      // Extract CV text from file or direct input
-      if (req.file) {
+      // Extract CV text from saved CV, file, or direct input
+      const files = req.files as { [fieldname: string]: Express.Multer.File[] } | undefined;
+      const uploadedFile = files?.file?.[0];
+      
+      if (req.body.cvId) {
+        // Fetch saved CV and convert to text
         try {
-          cvText = await extractTextFromFile(req.file.buffer, req.file.mimetype);
+          const cv = await storage.getCV(req.body.cvId, userId);
+          if (!cv) {
+            return res.status(404).json({ message: "CV not found" });
+          }
+          
+          // Convert structured CV to text format
+          cvText = formatCVAsText(cv);
+        } catch (error: any) {
+          return res.status(400).json({ 
+            message: `Failed to load CV: ${error.message}` 
+          });
+        }
+      } else if (uploadedFile) {
+        try {
+          cvText = await extractTextFromFile(uploadedFile.buffer, uploadedFile.mimetype);
         } catch (parseError: any) {
           return res.status(400).json({ 
             message: `Failed to parse file: ${parseError.message}` 
@@ -340,7 +444,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         cvText = req.body.cvText;
       } else {
         return res.status(400).json({ 
-          message: "No CV provided. Please upload a file or paste text." 
+          message: "No CV provided. Please upload a file, paste text, or select a saved CV." 
         });
       }
 
@@ -405,8 +509,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
             userId,
             cvText,
             jobPostingText: jobPostingText || null,
-            fileName: req.file?.originalname || null,
-            fileType: req.file ? req.file.mimetype : "paste",
+            fileName: uploadedFile?.originalname || null,
+            fileType: uploadedFile ? uploadedFile.mimetype : (req.body.cvId ? "saved_cv" : "paste"),
             atsScore: finalATSScore,
             matchScore,
             strengths: response.strengths,

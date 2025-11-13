@@ -19,6 +19,7 @@ import { Loader2, ArrowRight, Coins } from "lucide-react";
 export default function Home() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [pastedText, setPastedText] = useState("");
+  const [selectedCVId, setSelectedCVId] = useState<string | null>(null);
   const [jobPosting, setJobPosting] = useState("");
   const [analysisResult, setAnalysisResult] = useState<CVAnalysisResponse | null>(null);
   const [showPricingModal, setShowPricingModal] = useState(false);
@@ -29,7 +30,9 @@ export default function Home() {
     mutationFn: async () => {
       const formData = new FormData();
       
-      if (selectedFile) {
+      if (selectedCVId) {
+        formData.append("cvId", selectedCVId);
+      } else if (selectedFile) {
         formData.append("file", selectedFile);
       } else if (pastedText) {
         formData.append("cvText", pastedText);
@@ -89,10 +92,10 @@ export default function Home() {
   });
 
   const handleAnalyze = () => {
-    if (!selectedFile && !pastedText) {
+    if (!selectedFile && !pastedText && !selectedCVId) {
       toast({
         title: "No CV provided",
-        description: "Please upload a file or paste your CV text",
+        description: "Please upload a file, paste your CV text, or select a saved CV",
         variant: "destructive",
       });
       return;
@@ -135,7 +138,7 @@ export default function Home() {
                     </span>
                   )}
                   <Button
-                    variant="link"
+                    variant="ghost"
                     size="sm"
                     onClick={() => setShowPricingModal(true)}
                     className="ml-2"
@@ -147,10 +150,24 @@ export default function Home() {
               )}
 
               <CVInput
-                onFileSelect={setSelectedFile}
-                onTextPaste={setPastedText}
+                onFileSelect={(file) => {
+                  setSelectedFile(file);
+                  setPastedText("");
+                  setSelectedCVId(null);
+                }}
+                onTextPaste={(text) => {
+                  setPastedText(text);
+                  setSelectedFile(null);
+                  setSelectedCVId(null);
+                }}
+                onSavedCVSelect={(cvId) => {
+                  setSelectedCVId(cvId);
+                  setSelectedFile(null);
+                  setPastedText("");
+                }}
                 selectedFile={selectedFile}
                 pastedText={pastedText}
+                selectedCVId={selectedCVId}
                 disabled={isAnalyzing}
               />
 
@@ -165,7 +182,7 @@ export default function Home() {
                   size="lg"
                   className="min-w-48 text-base"
                   onClick={handleAnalyze}
-                  disabled={isAnalyzing || (!selectedFile && !pastedText)}
+                  disabled={isAnalyzing || (!selectedFile && !pastedText && !selectedCVId)}
                   data-testid="button-analyze"
                 >
                   {isAnalyzing ? (
