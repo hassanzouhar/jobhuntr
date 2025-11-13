@@ -22,6 +22,8 @@ export interface IStorage {
   getAnalysesByUser(userId: string): Promise<Analysis[]>;
   getAnalysisById(id: string): Promise<Analysis | undefined>;
   deleteAnalysis(id: string, userId: string): Promise<void>;
+  getCVAnalyses(cvId: string, userId: string): Promise<Analysis[]>;
+  linkAnalysisToCV(analysisId: string, cvId: string, userId: string): Promise<Analysis>;
   
   // CV operations
   createCV(cv: InsertCV): Promise<CV>;
@@ -83,6 +85,28 @@ export class DatabaseStorage implements IStorage {
     await db
       .delete(analyses)
       .where(and(eq(analyses.id, id), eq(analyses.userId, userId)));
+  }
+
+  async getCVAnalyses(cvId: string, userId: string): Promise<Analysis[]> {
+    return await db
+      .select()
+      .from(analyses)
+      .where(and(eq(analyses.cvId, cvId), eq(analyses.userId, userId)))
+      .orderBy(desc(analyses.createdAt));
+  }
+
+  async linkAnalysisToCV(analysisId: string, cvId: string, userId: string): Promise<Analysis> {
+    const [analysis] = await db
+      .update(analyses)
+      .set({ cvId })
+      .where(and(eq(analyses.id, analysisId), eq(analyses.userId, userId)))
+      .returning();
+    
+    if (!analysis) {
+      throw new Error("Analysis not found or unauthorized");
+    }
+    
+    return analysis;
   }
 
   // CV operations
