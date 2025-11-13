@@ -10,7 +10,7 @@ import {
   type InsertCV,
 } from "@shared/schema";
 import { db } from "./db";
-import { eq, desc, and, sql } from "drizzle-orm";
+import { eq, desc, and, inArray } from "drizzle-orm";
 
 export interface IStorage {
   // User operations (required for Replit Auth)
@@ -135,7 +135,7 @@ export class DatabaseStorage implements IStorage {
       return [];
     }
     
-    // Get all analyses for user's CVs in one query
+    // Get all analyses for user's CVs in one query using inArray
     const cvIds = userCVs.map(cv => cv.id);
     const allAnalyses = await db
       .select()
@@ -143,8 +143,7 @@ export class DatabaseStorage implements IStorage {
       .where(
         and(
           eq(analyses.userId, userId),
-          // Use SQL IN clause to get all analyses for all CVs at once
-          sql`${analyses.cvId} IN ${sql.raw(`(${cvIds.map(id => `'${id}'`).join(',')})`)}` 
+          inArray(analyses.cvId, cvIds)
         )
       )
       .orderBy(desc(analyses.createdAt));
