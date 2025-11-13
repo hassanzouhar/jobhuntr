@@ -10,16 +10,20 @@ import { KeywordsSection, KeywordsSectionSkeleton } from "@/components/keywords-
 import { Header } from "@/components/header";
 import { HeroSection } from "@/components/hero-section";
 import { Footer } from "@/components/footer";
+import { PricingModal } from "@/components/pricing-modal";
 import { useToast } from "@/hooks/use-toast";
+import { useCredits } from "@/hooks/useCredits";
 import { type CVAnalysisResponse } from "@shared/schema";
-import { Loader2, ArrowRight } from "lucide-react";
+import { Loader2, ArrowRight, Coins } from "lucide-react";
 
 export default function Home() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [pastedText, setPastedText] = useState("");
   const [jobPosting, setJobPosting] = useState("");
   const [analysisResult, setAnalysisResult] = useState<CVAnalysisResponse | null>(null);
+  const [showPricingModal, setShowPricingModal] = useState(false);
   const { toast } = useToast();
+  const credits = useCredits();
 
   const analysisMutation = useMutation({
     mutationFn: async () => {
@@ -51,6 +55,10 @@ export default function Home() {
     },
     onSuccess: (data: CVAnalysisResponse) => {
       setAnalysisResult(data);
+      
+      // Refetch credits after successful analysis
+      credits.refetch();
+      
       toast({
         title: "Analysis complete!",
         description: "Your CV has been analyzed successfully.",
@@ -62,11 +70,21 @@ export default function Home() {
       }, 100);
     },
     onError: (error: Error) => {
-      toast({
-        title: "Analysis failed",
-        description: error.message,
-        variant: "destructive",
-      });
+      // Check if error is due to insufficient credits
+      if (error.message.includes("Insufficient credits") || error.message.includes("Authentication required")) {
+        setShowPricingModal(true);
+        toast({
+          title: "Credits Required",
+          description: "You need more credits to continue analyzing CVs.",
+          variant: "default",
+        });
+      } else {
+        toast({
+          title: "Analysis failed",
+          description: error.message,
+          variant: "destructive",
+        });
+      }
     },
   });
 
@@ -104,6 +122,30 @@ export default function Home() {
 
           <section className="pb-12">
             <div className="max-w-3xl mx-auto space-y-8">
+              {/* Credits display */}
+              {!credits.isLoading && (
+                <div className="flex items-center justify-center gap-2 p-3 bg-muted rounded-lg" data-testid="credits-display">
+                  <Coins className="w-5 h-5 text-primary" />
+                  <span className="font-medium">
+                    {credits.totalRemaining} {credits.totalRemaining === 1 ? "analysis" : "analyses"} remaining
+                  </span>
+                  {credits.freeAnalysesRemaining > 0 && (
+                    <span className="text-xs text-muted-foreground">
+                      ({credits.freeAnalysesRemaining} free)
+                    </span>
+                  )}
+                  <Button
+                    variant="link"
+                    size="sm"
+                    onClick={() => setShowPricingModal(true)}
+                    className="ml-2"
+                    data-testid="button-buy-credits"
+                  >
+                    Buy More
+                  </Button>
+                </div>
+              )}
+
               <CVInput
                 onFileSelect={setSelectedFile}
                 onTextPaste={setPastedText}
@@ -217,6 +259,18 @@ export default function Home() {
       </main>
 
       <Footer />
+
+      <PricingModal
+        open={showPricingModal}
+        onOpenChange={(open) => {
+          setShowPricingModal(open);
+          if (!open) {
+            credits.refetch();
+          }
+        }}
+        freeAnalysesRemaining={credits.freeAnalysesRemaining}
+        creditsRemaining={credits.creditsRemaining}
+      />
     </div>
   );
 }

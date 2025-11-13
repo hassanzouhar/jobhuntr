@@ -11,6 +11,8 @@ import {
 import { cvAnalysisRequestSchema } from "@shared/schema";
 import { setupAuth, isAuthenticated } from "./replitAuth";
 import { storage } from "./storage";
+import { creditsService } from "./credits";
+import { createCheckoutSession, handleSuccessfulPayment, constructWebhookEvent, CREDIT_PACKAGES, type PackageType } from "./stripe";
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -49,9 +51,31 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Analysis endpoint - optionally save to history if user is logged in
+  // Analysis endpoint - check credits before allowing analysis
   app.post("/api/analyze", upload.single("file"), async (req, res) => {
     try {
+      // Check if user is authenticated
+      const isAuth = req.isAuthenticated && req.isAuthenticated();
+      const userId = isAuth ? (req.user as any)?.claims?.sub : null;
+
+      // For authenticated users, check if they have credits or free analyses left
+      if (userId) {
+        const creditCheck = await creditsService.canPerformAnalysis(userId);
+        if (!creditCheck.allowed) {
+          return res.status(402).json({
+            message: "Insufficient credits",
+            reason: creditCheck.reason,
+            usage: creditCheck.usage,
+          });
+        }
+      } else {
+        // Anonymous users not allowed - require authentication
+        return res.status(401).json({
+          message: "Authentication required",
+          reason: "login_required",
+        });
+      }
+
       let cvText = "";
       
       // Extract CV text from file or direct input
@@ -124,30 +148,41 @@ export async function registerRoutes(app: Express): Promise<Server> {
         },
       };
 
-      // Save to history if user is authenticated
-      if (req.isAuthenticated && req.isAuthenticated()) {
-        const user = req.user as any;
-        const userId = user?.claims?.sub;
-        if (userId) {
-          try {
-            await storage.createAnalysis({
-              userId,
-              cvText,
-              jobPostingText: jobPostingText || null,
-              fileName: req.file?.originalname || null,
-              fileType: req.file ? req.file.mimetype : "paste",
-              atsScore: finalATSScore,
-              matchScore,
-              strengths: response.strengths,
-              weaknesses: response.weaknesses,
-              suggestions: allSuggestions,
-              keywords: keywordAnalysis.keywords,
-              rawParse: response.rawParse,
-            });
-          } catch (saveError) {
-            console.error("Error saving analysis:", saveError);
-            // Continue anyway - don't fail the request
-          }
+      // Save to history and consume credit/free analysis
+      let analysisId: string | undefined;
+      if (userId) {
+        try {
+          const savedAnalysis = await storage.createAnalysis({
+            userId,
+            cvText,
+            jobPostingText: jobPostingText || null,
+            fileName: req.file?.originalname || null,
+            fileType: req.file ? req.file.mimetype : "paste",
+            atsScore: finalATSScore,
+            matchScore,
+            strengths: response.strengths,
+            weaknesses: response.weaknesses,
+            suggestions: allSuggestions,
+            keywords: keywordAnalysis.keywords,
+            rawParse: response.rawParse,
+          });
+          analysisId = savedAnalysis.id;
+
+          // Consume the credit or free analysis
+          const consumption = await creditsService.consumeAnalysis(userId, analysisId);
+          
+          // Add usage info to response
+          const updatedUsage = await creditsService.getOrCreateUsage(userId);
+          (response as any).usageInfo = {
+            usedFree: consumption.usedFree,
+            freeAnalysesRemaining: 1 - updatedUsage.freeAnalysesUsed,
+            creditsRemaining: updatedUsage.creditsBalance,
+          };
+        } catch (saveError) {
+          console.error("Error saving analysis or consuming credit:", saveError);
+          return res.status(500).json({
+            message: "Failed to process analysis",
+          });
         }
       }
 
@@ -215,6 +250,100 @@ export async function registerRoutes(app: Express): Promise<Server> {
       console.error("Error deleting analysis:", error);
       res.status(500).json({ message: "Failed to delete analysis" });
     }
+  });
+
+  // Get user usage/credits (protected)
+  app.get("/api/credits/usage", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const usage = await creditsService.getOrCreateUsage(userId);
+      res.json({
+        freeAnalysesUsed: usage.freeAnalysesUsed,
+        freeAnalysesLimit: 1,
+        creditsBalance: usage.creditsBalance,
+      });
+    } catch (error) {
+      console.error("Error fetching credits:", error);
+      res.status(500).json({ message: "Failed to fetch credits" });
+    }
+  });
+
+  // Get credit history (protected)
+  app.get("/api/credits/history", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const history = await creditsService.getCreditHistory(userId);
+      res.json(history);
+    } catch (error) {
+      console.error("Error fetching credit history:", error);
+      res.status(500).json({ message: "Failed to fetch credit history" });
+    }
+  });
+
+  // Create Stripe checkout session (protected)
+  app.post("/api/credits/checkout", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const user = await storage.getUser(userId);
+      
+      if (!user?.email) {
+        return res.status(400).json({ message: "User email required" });
+      }
+
+      const { packageType } = req.body as { packageType: PackageType };
+      
+      if (!CREDIT_PACKAGES[packageType]) {
+        return res.status(400).json({ message: "Invalid package type" });
+      }
+
+      const successUrl = `${req.protocol}://${req.get('host')}/payment/success?session_id={CHECKOUT_SESSION_ID}`;
+      const cancelUrl = `${req.protocol}://${req.get('host')}/payment/cancel`;
+
+      const session = await createCheckoutSession(
+        userId,
+        user.email,
+        packageType,
+        successUrl,
+        cancelUrl
+      );
+
+      res.json({ sessionId: session.id, url: session.url });
+    } catch (error: any) {
+      console.error("Error creating checkout session:", error);
+      res.status(500).json({ message: error.message || "Failed to create checkout session" });
+    }
+  });
+
+  // Stripe webhook handler
+  app.post("/api/webhooks/stripe", async (req, res) => {
+    const sig = req.headers['stripe-signature'];
+    
+    if (!sig || Array.isArray(sig)) {
+      return res.status(400).send('Missing or invalid stripe-signature header');
+    }
+
+    try {
+      const event = await constructWebhookEvent(req.body, sig);
+
+      switch (event.type) {
+        case 'checkout.session.completed':
+          const session = event.data.object as any;
+          await handleSuccessfulPayment(session.id);
+          break;
+        default:
+          console.log(`Unhandled event type: ${event.type}`);
+      }
+
+      res.json({ received: true });
+    } catch (error: any) {
+      console.error('Webhook error:', error);
+      res.status(400).send(`Webhook Error: ${error.message}`);
+    }
+  });
+
+  // Get available credit packages
+  app.get("/api/credits/packages", async (req, res) => {
+    res.json(CREDIT_PACKAGES);
   });
 
   const httpServer = createServer(app);

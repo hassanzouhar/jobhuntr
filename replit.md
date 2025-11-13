@@ -47,7 +47,19 @@ JobHuntr is a professional web application that provides AI-powered CV analysis 
    - Compare CV versions (planned)
    - Delete history items
 
-### Recent Changes (Latest Session - Bug Fixes)
+### Recent Changes (Latest Session - Payment & Credits System)
+- ✅ **Added Stripe payment integration** - Integrated Stripe for secure payment processing with credit packages
+- ✅ **Implemented credit system** - Users get 1 free analysis, then purchase credit packs (10, 30, or 100 credits)
+- ✅ **Created billing database tables** - Added user_usage, stripe_customers, payment_transactions, and credit_ledger tables
+- ✅ **Built credits service** - Service layer for checking balance, consuming credits, and granting credits with transaction safety
+- ✅ **Added payment endpoints** - Created checkout session, webhook handler, and credit management API routes
+- ✅ **Built pricing modal UI** - React component showing credit packages with Stripe Checkout integration
+- ✅ **Added payment success/cancel pages** - User-friendly pages for post-payment redirect
+- ✅ **Integrated credits into analysis flow** - Analysis endpoint now checks and consumes credits before allowing CV analysis
+- ✅ **Added credits display** - Home page shows remaining analyses and provides "Buy More" button
+- ✅ **Updated database schema** - Added cvs and job_descriptions tables for future CV builder and job library features
+
+### Previous Session Changes (Bug Fixes)
 - ✅ **Fixed infinite 401 polling loop** - Updated useAuth hook to return null on 401 instead of throwing errors, preventing infinite refetch loop
 - ✅ **Fixed TypeScript errors** - Added explicit Zod schema overrides in createInsertSchema for JSONB array fields to ensure proper type inference
 - ✅ **Fixed DOM nesting warnings** - Removed Link wrappers around Button components in navigation, using onClick handlers instead
@@ -86,6 +98,41 @@ JobHuntr is a professional web application that provides AI-powered CV analysis 
    - rawParse (jsonb)
    - createdAt
 
+4. **user_usage** - Credit and usage tracking (billing)
+   - userId (varchar, primary key, foreign key to users)
+   - freeAnalysesUsed, creditsBalance (integers)
+   - lastResetAt, createdAt, updatedAt (timestamps)
+
+5. **stripe_customers** - Stripe customer mapping (billing)
+   - userId (varchar, primary key, foreign key to users)
+   - stripeCustomerId (varchar, unique)
+   - createdAt (timestamp)
+
+6. **payment_transactions** - Payment history (billing)
+   - id (varchar, primary key, UUID)
+   - userId, stripePaymentIntentId, stripeCheckoutSessionId
+   - amount, currency, status, creditsGranted
+   - metadata (jsonb), createdAt
+
+7. **credit_ledger** - Credit audit trail (billing)
+   - id (varchar, primary key, UUID)
+   - userId, delta, reason
+   - sourcePaymentId, sourceAnalysisId
+   - metadata (jsonb), createdAt
+
+8. **cvs** - CV builder storage
+   - id (varchar, primary key, UUID)
+   - userId, name, contactInfo, profile
+   - experiences, education, skills, certifications, languages (jsonb)
+   - createdAt, updatedAt
+
+9. **job_descriptions** - Job posting library
+   - id (varchar, primary key, UUID)
+   - userId, title, status, source, reference
+   - applicationData, adDetails, employer, contacts, locations (jsonb)
+   - adTextHtml, jobPostingText, aboutCompany, sourceUrl
+   - createdAt, updatedAt
+
 ## API Endpoints
 
 ### Authentication
@@ -104,12 +151,22 @@ JobHuntr is a professional web application that provides AI-powered CV analysis 
 - `GET /api/analyses/:id` - Get specific analysis
 - `DELETE /api/analyses/:id` - Delete analysis
 
+### Credits & Payments (Protected/Public)
+- `GET /api/credits/usage` - Get current user's credit usage (protected)
+- `GET /api/credits/history` - Get credit transaction history (protected)
+- `POST /api/credits/checkout` - Create Stripe checkout session (protected)
+- `POST /api/webhooks/stripe` - Stripe webhook for payment fulfillment (public)
+- `GET /api/credits/packages` - Get available credit packages (public)
+
 ## Environment Variables
 - `DATABASE_URL` - PostgreSQL connection string (auto-configured)
 - `SESSION_SECRET` - Session encryption secret (auto-configured)
 - `GEMINI_API_KEY` - Google Gemini API key (required)
 - `REPL_ID` - Replit app ID (auto-configured)
 - `ISSUER_URL` - OIDC issuer URL (auto-configured)
+- `STRIPE_SECRET_KEY` - Stripe secret API key (required for payments)
+- `VITE_STRIPE_PUBLIC_KEY` - Stripe publishable API key (required for frontend)
+- `STRIPE_WEBHOOK_SECRET` - Stripe webhook signing secret (optional, for production webhooks)
 
 ## Design Guidelines
 The application follows a clean, professional design inspired by Linear and Notion:
