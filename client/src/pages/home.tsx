@@ -9,6 +9,9 @@ import { ScoreGauge, ScoreGaugeSkeleton } from "@/components/score-gauge";
 import { InsightsCard, InsightsCardSkeleton } from "@/components/insights-card";
 import { SuggestionsSection, SuggestionsSectionSkeleton } from "@/components/suggestions-section";
 import { KeywordsSection, KeywordsSectionSkeleton } from "@/components/keywords-section";
+import { DimensionalScoresTable, DimensionalScoresTableSkeleton } from "@/components/dimensional-scores-table";
+import { BulletPointAnalysis, BulletPointAnalysisSkeleton } from "@/components/bullet-point-analysis";
+import { JobMatchInsights, JobMatchInsightsSkeleton } from "@/components/job-match-insights";
 import { Header } from "@/components/header";
 import { HeroSection } from "@/components/hero-section";
 import { Footer } from "@/components/footer";
@@ -491,6 +494,27 @@ export default function Home() {
                   <KeywordsSectionSkeleton />
                 ) : analysisResult?.keywords && analysisResult.keywords.length > 0 ? (
                   <KeywordsSection keywords={analysisResult.keywords} />
+                ) : null}
+
+                {/* Enhanced Analysis: Dimensional Scores */}
+                {isAnalyzing ? (
+                  <DimensionalScoresTableSkeleton />
+                ) : analysisResult?.dimensionalScores ? (
+                  <DimensionalScoresTable scores={analysisResult.dimensionalScores} />
+                ) : null}
+
+                {/* Enhanced Analysis: Job Match Insights */}
+                {!isAnalyzing && analysisResult?.jobMatchDetails ? (
+                  <JobMatchInsights details={analysisResult.jobMatchDetails} />
+                ) : isAnalyzing && jobPosting.trim().length > 0 ? (
+                  <JobMatchInsightsSkeleton />
+                ) : null}
+
+                {/* Enhanced Analysis: Bullet Point Feedback */}
+                {isAnalyzing ? (
+                  <BulletPointAnalysisSkeleton />
+                ) : analysisResult?.bulletPointAnalysis && analysisResult.bulletPointAnalysis.length > 0 ? (
+                  <BulletPointAnalysis analyses={analysisResult.bulletPointAnalysis} />
                 ) : null}
               </div>
             </section>
