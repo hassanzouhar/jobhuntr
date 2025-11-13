@@ -47,7 +47,28 @@ JobHuntr is a professional web application that provides AI-powered CV analysis 
    - Compare CV versions (planned)
    - Delete history items
 
-### Recent Changes (Latest Session - Payment & Credits System)
+### Recent Changes (Latest Session - CV Builder & Integration)
+- ✅ **Built CV Builder** - Full-featured form-based editor for creating and managing CVs with structured data
+  - Contact info, profile summary, work experience, education, skills, certifications, languages
+  - Uses react-hook-form with useFieldArray for all dynamic sections (stable keys, proper state management)
+  - Guarded form reset logic prevents infinite loops and data loss
+  - Experience bullets use textarea (one per line) for simplicity
+- ✅ **Created CV Library** - Page showing all saved CVs with full CRUD operations (view, edit, delete, export)
+  - Export to JSON and HTML formats
+  - Proper data-testid attributes for testing
+- ✅ **Integrated saved CVs with analysis flow** - Users can now analyze from three CV sources:
+  - Upload file (PDF, DOCX, TXT)
+  - Paste text directly
+  - Select from saved CVs (new!)
+- ✅ **State management for CV sources** - Selecting one source automatically clears the others
+- ✅ **Created formatCVAsText helper** - Converts structured CV to plain text for analysis
+  - Hardened with null/undefined guards for all optional fields
+  - Safe array handling with proper checks before iteration
+  - Provides fallback values for missing data
+- ✅ **Fixed multer body parsing** - Changed from `upload.single()` to `upload.fields()` to parse both file uploads and body fields (cvId)
+- ✅ **Updated /api/analyze endpoint** - Now accepts cvId parameter to fetch saved CVs from database
+
+### Previous Session Changes (Payment & Credits System)
 - ✅ **Added Stripe payment integration** - Integrated Stripe for secure payment processing with credit packages
 - ✅ **Implemented credit system** - Users get 1 free analysis, then purchase credit packs (Starter: 10/$9, Pro: 50/$39, Enterprise: 200/$129)
 - ✅ **Created billing database tables** - Added user_usage, stripe_customers, payment_transactions, and credit_ledger tables
@@ -58,7 +79,7 @@ JobHuntr is a professional web application that provides AI-powered CV analysis 
 - ✅ **Added payment success/cancel pages** - User-friendly pages for post-payment redirect
 - ✅ **Integrated credits into analysis flow** - Analysis endpoint now checks and consumes credits before allowing CV analysis
 - ✅ **Added credits display** - Home page shows remaining analyses and provides "Buy More" button
-- ✅ **Updated database schema** - Added cvs and job_descriptions tables for future CV builder and job library features
+- ✅ **Updated database schema** - Added cvs and job_descriptions tables
 
 ### Previous Session Changes (Bug Fixes)
 - ✅ **Fixed infinite 401 polling loop** - Updated useAuth hook to return null on 401 instead of throwing errors, preventing infinite refetch loop
@@ -152,6 +173,15 @@ JobHuntr is a professional web application that provides AI-powered CV analysis 
 - `GET /api/analyses/:id` - Get specific analysis
 - `DELETE /api/analyses/:id` - Delete analysis
 
+### CV Builder (Protected)
+- `POST /api/cvs` - Create new CV
+- `GET /api/cvs` - Get all CVs for current user
+- `GET /api/cvs/:id` - Get specific CV
+- `PATCH /api/cvs/:id` - Update CV
+- `DELETE /api/cvs/:id` - Delete CV
+- `GET /api/cvs/:id/export/json` - Export CV as JSON
+- `GET /api/cvs/:id/export/html` - Export CV as HTML
+
 ### Credits & Payments (Protected/Public)
 - `GET /api/credits/usage` - Get current user's credit usage (protected)
 - `GET /api/credits/history` - Get credit transaction history (protected)
@@ -191,9 +221,12 @@ See `design_guidelines.md` for detailed design specifications.
 - `server/db.ts` - Database connection
 
 ### Client
-- `client/src/pages/home.tsx` - Main CV analysis page (authenticated)
+- `client/src/pages/home.tsx` - Main CV analysis page with three CV input methods
 - `client/src/pages/landing.tsx` - Landing page (public)
+- `client/src/pages/cv-builder.tsx` - CV builder form with structured editor
+- `client/src/pages/cv-library.tsx` - CV library showing all saved CVs
 - `client/src/components/header.tsx` - Navigation with auth state
+- `client/src/components/cv-input.tsx` - Tabbed CV input (upload, paste, saved CVs)
 - `client/src/hooks/useAuth.ts` - Authentication hook
 
 ### Shared
