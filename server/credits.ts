@@ -4,7 +4,7 @@ import { eq, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 
 export class CreditsService {
-  private readonly FREE_ANALYSES_LIMIT = 1;
+  private readonly FREE_ANALYSES_LIMIT = 10;
 
   async getOrCreateUsage(userId: string, tx?: NodePgDatabase<any>): Promise<UserUsage> {
     const dbClient = tx || db;
