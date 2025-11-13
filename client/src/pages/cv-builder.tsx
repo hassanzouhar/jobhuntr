@@ -126,7 +126,7 @@ export default function CVBuilder() {
         method,
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify(data),
+        body: JSON.stringify(id ? data : { cvData: data }),
       });
 
       if (!response.ok) {
