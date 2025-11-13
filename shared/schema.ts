@@ -87,6 +87,7 @@ export type InsertCreditLedgerEntry = typeof creditLedger.$inferInsert;
 export const analyses = pgTable("analyses", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  cvId: varchar("cv_id").references(() => cvs.id, { onDelete: "cascade" }),
   cvText: text("cv_text").notNull(),
   jobPostingText: text("job_posting_text"),
   fileName: varchar("file_name"),
@@ -99,7 +100,9 @@ export const analyses = pgTable("analyses", {
   keywords: jsonb("keywords").$type<Array<{ term: string; count: number; relevance: number }>>().notNull(),
   rawParse: jsonb("raw_parse"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-});
+}, (table) => ({
+  cvIdIdx: index("analyses_cv_id_idx").on(table.cvId),
+}));
 
 export const insertAnalysisSchema = createInsertSchema(analyses, {
   strengths: z.array(z.string()),
