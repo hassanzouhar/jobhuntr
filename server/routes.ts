@@ -418,7 +418,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const uploadedFile = files?.file?.[0];
       
       if (req.body.cvId) {
-        // Fetch saved CV and convert to text
+        // Fetch saved CV and convert to text (ownership enforced at storage layer)
         try {
           const cv = await storage.getCV(req.body.cvId, userId);
           if (!cv) {
@@ -701,6 +701,44 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // CV CRUD Routes (Protected)
   
+  // Parse CV text and save to library
+  app.post("/api/cvs/parse-and-save", isAuthenticated, async (req, res) => {
+    try {
+      const userId = (req.user as any)?.claims?.sub;
+      const { cvText, name } = req.body;
+
+      if (!cvText || !name || cvText.trim().length === 0) {
+        return res.status(400).json({ message: "CV text and name are required" });
+      }
+
+      // Parse CV using Gemini
+      let parsedCV;
+      try {
+        parsedCV = await parseCVToStructuredData(cvText);
+      } catch (error: any) {
+        return res.status(400).json({ 
+          message: "Failed to parse CV. Please try again or use the manual CV builder.",
+          error: error.message 
+        });
+      }
+
+      // Map to insert schema
+      const cvData = mapParsedCVToInsertSchema(parsedCV, name);
+
+      // Save to database with raw text
+      const savedCV = await storage.createCV({
+        ...cvData,
+        userId,
+        rawText: cvText,
+      });
+
+      res.json(savedCV);
+    } catch (error: any) {
+      console.error("Error in parse-and-save:", error);
+      res.status(500).json({ message: "Failed to save CV", error: error.message });
+    }
+  });
+  
   // Create or parse CV from file/text
   app.post("/api/cvs", isAuthenticated, upload.single("file"), async (req: any, res) => {
     try {
@@ -768,14 +806,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/cvs/:id", isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
-      const cv = await storage.getCV(req.params.id);
+      const cv = await storage.getCV(req.params.id, userId);
       
       if (!cv) {
         return res.status(404).json({ message: "CV not found" });
-      }
-      
-      if (cv.userId !== userId) {
-        return res.status(403).json({ message: "Unauthorized" });
       }
       
       res.json(cv);
@@ -789,14 +823,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.patch("/api/cvs/:id", isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
-      const cv = await storage.getCV(req.params.id);
+      const cv = await storage.getCV(req.params.id, userId);
       
       if (!cv) {
         return res.status(404).json({ message: "CV not found" });
-      }
-      
-      if (cv.userId !== userId) {
-        return res.status(403).json({ message: "Unauthorized" });
       }
 
       // Validate patch with dedicated schema
@@ -833,7 +863,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
       }
       
-      const updated = await storage.updateCV(req.params.id, mergedUpdate);
+      const updated = await storage.updateCV(req.params.id, userId, mergedUpdate);
       res.json(updated);
     } catch (error: any) {
       console.error("Error updating CV:", error);
@@ -849,17 +879,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.delete("/api/cvs/:id", isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
-      const cv = await storage.getCV(req.params.id);
-      
-      if (!cv) {
-        return res.status(404).json({ message: "CV not found" });
-      }
-      
-      if (cv.userId !== userId) {
-        return res.status(403).json({ message: "Unauthorized" });
-      }
-
-      await storage.deleteCV(req.params.id);
+      await storage.deleteCV(req.params.id, userId);
       res.json({ success: true });
     } catch (error) {
       console.error("Error deleting CV:", error);
@@ -871,14 +891,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/cvs/:id/export/json", isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
-      const cv = await storage.getCV(req.params.id);
+      const cv = await storage.getCV(req.params.id, userId);
       
       if (!cv) {
         return res.status(404).json({ message: "CV not found" });
-      }
-      
-      if (cv.userId !== userId) {
-        return res.status(403).json({ message: "Unauthorized" });
       }
 
       res.setHeader('Content-Type', 'application/json');
@@ -894,14 +910,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/cvs/:id/export/html", isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
-      const cv = await storage.getCV(req.params.id);
+      const cv = await storage.getCV(req.params.id, userId);
       
       if (!cv) {
         return res.status(404).json({ message: "CV not found" });
-      }
-      
-      if (cv.userId !== userId) {
-        return res.status(403).json({ message: "Unauthorized" });
       }
 
       const html = generateCVHTML(cv);

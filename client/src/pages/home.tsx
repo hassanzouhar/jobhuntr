@@ -1,6 +1,8 @@
-import { useState } from "react";
+import { useState, useReducer } from "react";
 import { useMutation } from "@tanstack/react-query";
+import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { CVInput } from "@/components/cv-input";
 import { JobPostingInput } from "@/components/job-posting-input";
 import { ScoreGauge, ScoreGaugeSkeleton } from "@/components/score-gauge";
@@ -11,10 +13,83 @@ import { Header } from "@/components/header";
 import { HeroSection } from "@/components/hero-section";
 import { Footer } from "@/components/footer";
 import { PricingModal } from "@/components/pricing-modal";
+import { SaveCVModal } from "@/components/save-cv-modal";
 import { useToast } from "@/hooks/use-toast";
 import { useCredits } from "@/hooks/useCredits";
 import { type CVAnalysisResponse } from "@shared/schema";
-import { Loader2, ArrowRight, Coins } from "lucide-react";
+import { Loader2, ArrowRight, Coins, Save, CheckCircle2, Edit, ExternalLink } from "lucide-react";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+
+type CVSource = "file" | "paste" | "saved";
+type SaveStatus = "idle" | "success" | "error";
+
+interface AnalysisSession {
+  source: CVSource | null;
+  rawText: string;
+  lastResultId: string | null;
+  saveStatus: SaveStatus;
+  savedCVId: string | null;
+  modalOpen: boolean;
+}
+
+type AnalysisSessionAction =
+  | { type: "SET_SESSION"; payload: { source: CVSource; rawText: string } }
+  | { type: "ANALYSIS_SUCCESS"; payload: { resultId: string } }
+  | { type: "OPEN_SAVE_MODAL" }
+  | { type: "CLOSE_SAVE_MODAL" }
+  | { type: "SAVE_SUCCESS"; payload: { cvId: string } }
+  | { type: "SAVE_ERROR" }
+  | { type: "RESET_SAVE_STATUS" }
+  | { type: "RESET" };
+
+function analysisSessionReducer(
+  state: AnalysisSession,
+  action: AnalysisSessionAction
+): AnalysisSession {
+  switch (action.type) {
+    case "SET_SESSION":
+      return {
+        ...state,
+        source: action.payload.source,
+        rawText: action.payload.rawText,
+        saveStatus: "idle",
+        savedCVId: null,
+      };
+    case "ANALYSIS_SUCCESS":
+      return { ...state, lastResultId: action.payload.resultId };
+    case "OPEN_SAVE_MODAL":
+      return { ...state, modalOpen: true };
+    case "CLOSE_SAVE_MODAL":
+      return { ...state, modalOpen: false };
+    case "SAVE_SUCCESS":
+      return {
+        ...state,
+        saveStatus: "success",
+        savedCVId: action.payload.cvId,
+        modalOpen: false,
+      };
+    case "SAVE_ERROR":
+      return { ...state, saveStatus: "error", modalOpen: false };
+    case "RESET_SAVE_STATUS":
+      return {
+        ...state,
+        saveStatus: "idle",
+        savedCVId: null,
+        modalOpen: false,
+      };
+    case "RESET":
+      return {
+        source: null,
+        rawText: "",
+        lastResultId: null,
+        saveStatus: "idle",
+        savedCVId: null,
+        modalOpen: false,
+      };
+    default:
+      return state;
+  }
+}
 
 export default function Home() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -23,19 +98,40 @@ export default function Home() {
   const [jobPosting, setJobPosting] = useState("");
   const [analysisResult, setAnalysisResult] = useState<CVAnalysisResponse | null>(null);
   const [showPricingModal, setShowPricingModal] = useState(false);
+  const [analysisSession, dispatchSession] = useReducer(analysisSessionReducer, {
+    source: null,
+    rawText: "",
+    lastResultId: null,
+    saveStatus: "idle",
+    savedCVId: null,
+    modalOpen: false,
+  });
   const { toast } = useToast();
   const credits = useCredits();
+  const [, navigate] = useLocation();
 
   const analysisMutation = useMutation({
     mutationFn: async () => {
+      // Capture raw CV text and source before analysis
+      let rawText = "";
+      let source: CVSource;
+      
       const formData = new FormData();
       
       if (selectedCVId) {
         formData.append("cvId", selectedCVId);
+        source = "saved";
+        // For saved CVs, we'll fetch the full data if user wants to save as copy
+        rawText = ""; // Will be populated from saved CV if needed
       } else if (selectedFile) {
         formData.append("file", selectedFile);
+        source = "file";
+        // Read file content for saving later
+        rawText = await selectedFile.text();
       } else if (pastedText) {
         formData.append("cvText", pastedText);
+        source = "paste";
+        rawText = pastedText;
       } else {
         throw new Error("Please provide a CV");
       }
@@ -54,10 +150,19 @@ export default function Home() {
         throw new Error(error.message || "Analysis failed");
       }
 
-      return response.json();
+      const result = await response.json();
+      
+      // Return both result and session data
+      return { result, source, rawText };
     },
-    onSuccess: (data: CVAnalysisResponse) => {
-      setAnalysisResult(data);
+    onSuccess: (data: { result: CVAnalysisResponse; source: CVSource; rawText: string }) => {
+      setAnalysisResult(data.result);
+      
+      // Store session data after successful analysis
+      dispatchSession({
+        type: "SET_SESSION",
+        payload: { source: data.source, rawText: data.rawText },
+      });
       
       // Refetch credits after successful analysis
       credits.refetch();
@@ -91,6 +196,36 @@ export default function Home() {
     },
   });
 
+  // Save CV mutation
+  const saveCVMutation = useMutation({
+    mutationFn: async (name: string) => {
+      const res = await apiRequest("POST", "/api/cvs/parse-and-save", {
+        cvText: analysisSession.rawText,
+        name,
+      });
+      return res.json();
+    },
+    onSuccess: (data: any) => {
+      dispatchSession({
+        type: "SAVE_SUCCESS",
+        payload: { cvId: data.id },
+      });
+      queryClient.invalidateQueries({ queryKey: ["/api/cvs"] });
+      toast({
+        title: "CV saved successfully!",
+        description: "Your CV has been added to your library.",
+      });
+    },
+    onError: (error: Error) => {
+      dispatchSession({ type: "SAVE_ERROR" });
+      toast({
+        title: "Failed to save CV",
+        description: error.message || "Please try again or use the manual CV builder.",
+        variant: "destructive",
+      });
+    },
+  });
+
   const handleAnalyze = () => {
     if (!selectedFile && !pastedText && !selectedCVId) {
       toast({
@@ -110,10 +245,39 @@ export default function Home() {
       return;
     }
 
+    // Reset only save status, preserve rawText in case of retry
+    dispatchSession({ type: "RESET_SAVE_STATUS" });
     analysisMutation.mutate();
   };
 
+  const handleSaveCV = (name: string) => {
+    saveCVMutation.mutate(name);
+  };
+
+  // Generate default CV name from analysis result
+  const getDefaultCVName = (): string => {
+    const today = new Date();
+    const formattedDate = today.toLocaleDateString("en-US", { 
+      month: "short", 
+      day: "numeric", 
+      year: "numeric" 
+    });
+    
+    // Try to extract name from raw parse data if available
+    const contactName = (analysisResult as any)?.rawParse?.contact?.fullName;
+    
+    if (contactName) {
+      return `${contactName} – ${formattedDate}`;
+    }
+    
+    return `CV – ${formattedDate}`;
+  };
+
   const isAnalyzing = analysisMutation.isPending;
+  const isSavingCV = saveCVMutation.isPending;
+  const canSaveCV = analysisResult && analysisSession.source !== "saved" && analysisSession.saveStatus !== "success" && analysisSession.rawText.trim().length > 0;
+  const showSaveButton = canSaveCV;
+  const showEditButton = analysisResult && analysisSession.source === "saved";
 
   return (
     <div className="min-h-screen flex flex-col bg-background">
@@ -204,6 +368,64 @@ export default function Home() {
           {(isAnalyzing || analysisResult) && (
             <section id="results" className="py-16 border-t">
               <div className="space-y-16">
+                {/* Save to CV Library / Edit CV Actions */}
+                {!isAnalyzing && (showSaveButton || showEditButton) && (
+                  <div className="flex justify-center gap-4">
+                    {showSaveButton && (
+                      <Button
+                        onClick={() => dispatchSession({ type: "OPEN_SAVE_MODAL" })}
+                        variant="default"
+                        size="lg"
+                        data-testid="button-save-to-library"
+                      >
+                        <Save className="w-5 h-5 mr-2" />
+                        Save to CV Library
+                      </Button>
+                    )}
+                    {showEditButton && selectedCVId && (
+                      <Button
+                        onClick={() => navigate(`/cv-builder?id=${selectedCVId}`)}
+                        variant="default"
+                        size="lg"
+                        data-testid="button-edit-cv"
+                      >
+                        <Edit className="w-5 h-5 mr-2" />
+                        Edit in Builder
+                      </Button>
+                    )}
+                  </div>
+                )}
+
+                {/* Success Banner */}
+                {analysisSession.saveStatus === "success" && analysisSession.savedCVId && (
+                  <Alert className="max-w-3xl mx-auto" data-testid="alert-save-success">
+                    <CheckCircle2 className="w-5 h-5" />
+                    <AlertDescription className="flex items-center justify-between">
+                      <span>CV saved successfully to your library!</span>
+                      <div className="flex gap-2">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => navigate("/cv-library")}
+                          data-testid="button-view-library"
+                        >
+                          <ExternalLink className="w-4 h-4 mr-2" />
+                          View in Library
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => navigate(`/cv-builder?id=${analysisSession.savedCVId}`)}
+                          data-testid="button-continue-editing"
+                        >
+                          <Edit className="w-4 h-4 mr-2" />
+                          Continue Editing
+                        </Button>
+                      </div>
+                    </AlertDescription>
+                  </Alert>
+                )}
+
                 {/* Scores Section */}
                 <div>
                   <h2 className="text-3xl font-semibold text-center mb-12">Your Scores</h2>
@@ -287,6 +509,18 @@ export default function Home() {
         }}
         freeAnalysesRemaining={credits.freeAnalysesRemaining}
         creditsRemaining={credits.creditsRemaining}
+      />
+
+      <SaveCVModal
+        open={analysisSession.modalOpen}
+        onOpenChange={(open) => {
+          if (!open) {
+            dispatchSession({ type: "CLOSE_SAVE_MODAL" });
+          }
+        }}
+        onSave={handleSaveCV}
+        defaultName={getDefaultCVName()}
+        isSaving={isSavingCV}
       />
     </div>
   );

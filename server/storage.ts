@@ -26,9 +26,9 @@ export interface IStorage {
   // CV operations
   createCV(cv: InsertCV): Promise<CV>;
   getCVsByUser(userId: string): Promise<CV[]>;
-  getCV(id: string): Promise<CV | undefined>;
-  updateCV(id: string, updates: Partial<InsertCV>): Promise<CV>;
-  deleteCV(id: string): Promise<void>;
+  getCV(id: string, userId: string): Promise<CV | undefined>;
+  updateCV(id: string, userId: string, updates: Partial<InsertCV>): Promise<CV>;
+  deleteCV(id: string, userId: string): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -102,30 +102,35 @@ export class DatabaseStorage implements IStorage {
       .orderBy(desc(cvs.updatedAt));
   }
 
-  async getCV(id: string): Promise<CV | undefined> {
+  async getCV(id: string, userId: string): Promise<CV | undefined> {
     const [cv] = await db
       .select()
       .from(cvs)
-      .where(eq(cvs.id, id));
+      .where(and(eq(cvs.id, id), eq(cvs.userId, userId)));
     return cv;
   }
 
-  async updateCV(id: string, updates: Partial<InsertCV>): Promise<CV> {
+  async updateCV(id: string, userId: string, updates: Partial<InsertCV>): Promise<CV> {
     const [cv] = await db
       .update(cvs)
       .set({
         ...updates,
         updatedAt: new Date(),
       })
-      .where(eq(cvs.id, id))
+      .where(and(eq(cvs.id, id), eq(cvs.userId, userId)))
       .returning();
+    
+    if (!cv) {
+      throw new Error("CV not found or unauthorized");
+    }
+    
     return cv;
   }
 
-  async deleteCV(id: string): Promise<void> {
+  async deleteCV(id: string, userId: string): Promise<void> {
     await db
       .delete(cvs)
-      .where(eq(cvs.id, id));
+      .where(and(eq(cvs.id, id), eq(cvs.userId, userId)));
   }
 }
 

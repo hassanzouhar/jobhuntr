@@ -85,12 +85,12 @@ export async function extractTextFromFile(buffer: Buffer, mimeType: string): Pro
 }
 
 // Map ParsedCV to database InsertCV format
-export function mapParsedCVToInsertSchema(parsed: ParsedCV): {
+export function mapParsedCVToInsertSchema(parsed: ParsedCV, customName?: string): {
   name: string;
   contactInfo: {
     fullName: string;
+    email: string;
     phone?: string;
-    email?: string;
     linkedin?: string;
     location?: string;
   };
@@ -123,17 +123,15 @@ export function mapParsedCVToInsertSchema(parsed: ParsedCV): {
   // Helper function to generate UUID
   const generateId = () => crypto.randomUUID();
 
-  // Validate that we have at least an email address
-  if (!parsed.contactInfo.email) {
-    throw new Error("CV must include an email address");
-  }
+  // Use custom name if provided, otherwise use parsed name
+  const cvName = customName || parsed.name;
 
   return {
-    name: parsed.name,
+    name: cvName,
     contactInfo: {
       fullName: parsed.name,
+      email: parsed.contactInfo.email || "no-email@example.com", // Provide fallback for required field
       phone: parsed.contactInfo.phone,
-      email: parsed.contactInfo.email,
       linkedin: parsed.contactInfo.linkedin,
       location: parsed.contactInfo.location,
     },

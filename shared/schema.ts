@@ -201,6 +201,7 @@ export const cvs = pgTable("cvs", {
   skills: jsonb("skills").$type<Array<string>>().notNull(),
   certifications: jsonb("certifications").$type<Array<string>>(),
   languages: jsonb("languages").$type<Array<string>>(),
+  rawText: text("raw_text"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
@@ -232,6 +233,7 @@ export const insertCvSchema = createInsertSchema(cvs, {
   skills: z.array(z.string().min(1, "Skill cannot be empty")),
   certifications: z.array(z.string().min(1, "Certification cannot be empty")).optional(),
   languages: z.array(z.string().min(1, "Language cannot be empty")).optional(),
+  rawText: z.string().min(1, "Raw CV text is required").optional(),
 }).omit({
   id: true,
   createdAt: true,
