@@ -1,4 +1,4 @@
-import { Briefcase, History } from "lucide-react";
+import { Briefcase, FolderOpen } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/useAuth";
@@ -50,13 +50,13 @@ export function Header() {
                 Analyze
               </Button>
               <Button
-                variant={location === "/history" ? "secondary" : "ghost"}
+                variant={location === "/cvs" ? "secondary" : "ghost"}
                 size="sm"
-                onClick={() => navigate("/history")}
-                data-testid="link-history"
+                onClick={() => navigate("/cvs")}
+                data-testid="link-my-cvs"
               >
-                <History className="w-4 h-4 mr-2" />
-                History
+                <FolderOpen className="w-4 h-4 mr-2" />
+                My CVs
               </Button>
             </nav>
           )}

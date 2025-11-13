@@ -202,6 +202,7 @@ export default function Home() {
       const res = await apiRequest("POST", "/api/cvs/parse-and-save", {
         cvText: analysisSession.rawText,
         name,
+        analysisId: (analysisResult as any)?.analysisId,
       });
       return res.json();
     },
