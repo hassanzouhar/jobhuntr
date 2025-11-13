@@ -1,7 +1,7 @@
 import Stripe from "stripe";
 import { db } from "./db";
-import { stripeCustomers, paymentTransactions } from "@shared/schema";
-import { eq } from "drizzle-orm";
+import { stripeCustomers, paymentTransactions, creditLedger } from "@shared/schema";
+import { eq, sql } from "drizzle-orm";
 import { creditsService } from "./credits";
 
 if (!process.env.STRIPE_SECRET_KEY) {
@@ -117,37 +117,89 @@ export async function handleSuccessfulPayment(
   const credits = parseInt(session.metadata.credits);
   const packageType = session.metadata.packageType;
 
-  const existingTransaction = await db
-    .select()
-    .from(paymentTransactions)
-    .where(eq(paymentTransactions.stripeCheckoutSessionId, sessionId))
-    .limit(1);
+  // Wrap payment record + credit grant in a single transaction to ensure atomicity
+  // and prevent race conditions from concurrent webhook deliveries
+  await db.transaction(async (tx) => {
+    // Use INSERT ... ON CONFLICT DO NOTHING to handle idempotency
+    // Only one concurrent webhook will successfully insert, others will get empty result
+    const insertResult = await tx
+      .insert(paymentTransactions)
+      .values({
+        userId,
+        stripeCheckoutSessionId: sessionId,
+        stripePaymentIntentId: session.payment_intent as string,
+        amount: session.amount_total || 0,
+        currency: session.currency || "usd",
+        status: session.payment_status,
+        creditsGranted: credits,
+        metadata: { packageType },
+      })
+      .onConflictDoNothing()
+      .returning();
 
-  if (existingTransaction.length > 0) {
-    return;
+    // If insert returned nothing, payment was already processed by another webhook
+    if (insertResult.length === 0) {
+      console.log(`Payment already processed for session ${sessionId}, skipping credit grant`);
+      return;
+    }
+
+    const transaction = insertResult[0];
+    console.log(`Processing new payment ${transaction.id} for session ${sessionId}`);
+
+    // Grant credits within the same transaction (atomically with payment record)
+    // This only runs if the insert succeeded, ensuring exactly-once credit fulfillment
+    await grantCreditsInternal(
+      tx,
+      userId,
+      credits,
+      "purchase",
+      transaction.id,
+      { packageType, sessionId }
+    );
+  });
+}
+
+// Internal helper for granting credits within an existing transaction
+async function grantCreditsInternal(
+  tx: any,
+  userId: string,
+  credits: number,
+  reason: string,
+  paymentId?: string,
+  metadata?: any
+): Promise<void> {
+  // Use raw SQL UPSERT to atomically ensure row exists and increment credits
+  const result = await tx.execute(sql`
+    INSERT INTO user_usage (user_id, free_analyses_used, credits_balance, created_at, updated_at)
+    VALUES (${userId}, 0, ${credits}, NOW(), NOW())
+    ON CONFLICT (user_id)
+    DO UPDATE SET
+      credits_balance = user_usage.credits_balance + ${credits},
+      updated_at = NOW()
+    RETURNING *
+  `);
+
+  if (result.rows.length === 0) {
+    console.error(`[CRITICAL] Failed to grant ${credits} credits to user ${userId} - UPSERT returned no rows`);
+    throw new Error("Failed to grant credits: UPSERT failed");
   }
 
-  const [transaction] = await db
-    .insert(paymentTransactions)
-    .values({
-      userId,
-      stripeCheckoutSessionId: sessionId,
-      stripePaymentIntentId: session.payment_intent as string,
-      amount: session.amount_total || 0,
-      currency: session.currency || "usd",
-      status: session.payment_status,
-      creditsGranted: credits,
-      metadata: { packageType },
-    })
-    .returning();
+  const newBalance = result.rows[0].credits_balance as number;
+  console.log(`Granted ${credits} credits to user ${userId} (reason: ${reason}, new balance: ${newBalance})`);
 
-  await creditsService.grantCredits(
+  // Insert credit ledger entry with verification
+  const ledgerResult = await tx.insert(creditLedger).values({
     userId,
-    credits,
-    "purchase",
-    transaction.id,
-    { packageType, sessionId }
-  );
+    delta: credits,
+    reason,
+    sourcePaymentId: paymentId,
+    metadata: { ...metadata, newBalance },
+  }).returning();
+
+  if (ledgerResult.length === 0) {
+    console.error(`[CRITICAL] Failed to create ledger entry for ${credits} credits to user ${userId}`);
+    throw new Error("Failed to create credit ledger entry");
+  }
 }
 
 export async function constructWebhookEvent(

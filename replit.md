@@ -49,9 +49,10 @@ JobHuntr is a professional web application that provides AI-powered CV analysis 
 
 ### Recent Changes (Latest Session - Payment & Credits System)
 - ✅ **Added Stripe payment integration** - Integrated Stripe for secure payment processing with credit packages
-- ✅ **Implemented credit system** - Users get 1 free analysis, then purchase credit packs (10, 30, or 100 credits)
+- ✅ **Implemented credit system** - Users get 1 free analysis, then purchase credit packs (Starter: 10/$9, Pro: 50/$39, Enterprise: 200/$129)
 - ✅ **Created billing database tables** - Added user_usage, stripe_customers, payment_transactions, and credit_ledger tables
 - ✅ **Built credits service** - Service layer for checking balance, consuming credits, and granting credits with transaction safety
+  - **Critical fix**: grantCredits now uses atomic raw SQL UPSERT to prevent credit loss on first-time purchases and handle concurrent webhook deliveries
 - ✅ **Added payment endpoints** - Created checkout session, webhook handler, and credit management API routes
 - ✅ **Built pricing modal UI** - React component showing credit packages with Stripe Checkout integration
 - ✅ **Added payment success/cancel pages** - User-friendly pages for post-payment redirect

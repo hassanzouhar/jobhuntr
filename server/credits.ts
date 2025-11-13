@@ -1,12 +1,15 @@
 import { db } from "./db";
 import { userUsage, creditLedger, type UserUsage, type InsertCreditLedgerEntry } from "@shared/schema";
 import { eq, sql } from "drizzle-orm";
+import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 
 export class CreditsService {
   private readonly FREE_ANALYSES_LIMIT = 1;
 
-  async getOrCreateUsage(userId: string): Promise<UserUsage> {
-    const existing = await db.select()
+  async getOrCreateUsage(userId: string, tx?: NodePgDatabase<any>): Promise<UserUsage> {
+    const dbClient = tx || db;
+    
+    const existing = await dbClient.select()
       .from(userUsage)
       .where(eq(userUsage.userId, userId))
       .limit(1);
@@ -15,13 +18,23 @@ export class CreditsService {
       return existing[0];
     }
 
-    const [newUsage] = await db.insert(userUsage)
+    const [newUsage] = await dbClient.insert(userUsage)
       .values({
         userId,
         freeAnalysesUsed: 0,
         creditsBalance: 0,
       })
+      .onConflictDoNothing()
       .returning();
+
+    // Handle race condition: if onConflictDoNothing returned nothing, fetch the existing row
+    if (!newUsage) {
+      const [existingAfterConflict] = await dbClient.select()
+        .from(userUsage)
+        .where(eq(userUsage.userId, userId))
+        .limit(1);
+      return existingAfterConflict;
+    }
 
     return newUsage;
   }
@@ -114,30 +127,32 @@ export class CreditsService {
     metadata?: any
   ): Promise<void> {
     await db.transaction(async (tx) => {
-      // Ensure user_usage row exists before granting credits
-      await this.getOrCreateUsage(userId);
-      
-      const result = await tx
-        .update(userUsage)
-        .set({
-          creditsBalance: sql`${userUsage.creditsBalance} + ${credits}`,
-          updatedAt: new Date(),
-        })
-        .where(eq(userUsage.userId, userId))
-        .returning();
+      // Use raw SQL UPSERT to atomically ensure row exists and increment credits
+      // This properly references the existing row's balance in ON CONFLICT clause
+      const result = await tx.execute(sql`
+        INSERT INTO user_usage (user_id, free_analyses_used, credits_balance, created_at, updated_at)
+        VALUES (${userId}, 0, ${credits}, NOW(), NOW())
+        ON CONFLICT (user_id)
+        DO UPDATE SET
+          credits_balance = user_usage.credits_balance + ${credits},
+          updated_at = NOW()
+        RETURNING *
+      `);
 
-      // Log warning if update affected no rows (shouldn't happen after getOrCreateUsage)
-      if (result.length === 0) {
-        console.error(`[CRITICAL] Failed to grant ${credits} credits to user ${userId} - row not found`);
-        throw new Error("Failed to grant credits: user_usage row not found");
+      if (result.rows.length === 0) {
+        console.error(`[CRITICAL] Failed to grant ${credits} credits to user ${userId} - UPSERT returned no rows`);
+        throw new Error("Failed to grant credits: UPSERT failed");
       }
+
+      const newBalance = result.rows[0].credits_balance as number;
+      console.log(`Granted ${credits} credits to user ${userId} (reason: ${reason}, new balance: ${newBalance})`);
 
       await tx.insert(creditLedger).values({
         userId,
         delta: credits,
         reason,
         sourcePaymentId: paymentId,
-        metadata,
+        metadata: { ...metadata, newBalance },
       });
     });
   }
