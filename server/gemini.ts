@@ -2,8 +2,8 @@ import { GoogleGenAI } from "@google/genai";
 
 // DON'T DELETE THIS COMMENT
 // Follow these instructions when using this blueprint:
-// - Note that the newest Gemini model series is "gemini-2.5-flash" or "gemini-2.5-pro"
-//   - do not change this unless explicitly requested by the user
+// - Using gemini-2.0-flash as specified
+//   - Model endpoint: https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent
 
 // This API key is from Gemini Developer API Key, not vertex AI API Key
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || "" });
@@ -102,7 +102,7 @@ Respond with JSON in this exact format:
 }`;
 
     const response = await ai.models.generateContent({
-      model: "gemini-2.5-pro",
+      model: "gemini-2.0-flash",
       config: {
         systemInstruction: systemPrompt,
         responseMimeType: "application/json",
@@ -186,7 +186,7 @@ Respond with JSON in this exact format:
 }`;
 
     const response = await ai.models.generateContent({
-      model: "gemini-2.5-pro",
+      model: "gemini-2.0-flash",
       config: {
         systemInstruction: systemPrompt,
         responseMimeType: "application/json",
@@ -262,7 +262,7 @@ Respond with JSON in this exact format:
 }`;
 
     const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
+      model: "gemini-2.0-flash",
       config: {
         systemInstruction: systemPrompt,
         responseMimeType: "application/json",
@@ -337,7 +337,7 @@ Respond with JSON in this exact format:
 }`;
 
     const response = await ai.models.generateContent({
-      model: "gemini-2.5-pro",
+      model: "gemini-2.0-flash",
       config: {
         systemInstruction: systemPrompt,
         responseMimeType: "application/json",

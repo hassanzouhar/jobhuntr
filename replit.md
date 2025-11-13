@@ -1,133 +1,178 @@
-# JobHuntr.co - ATS CV Analysis Platform
+# JobHuntr.co - Professional CV Analysis & Job Matching
 
-## Overview
+## Project Overview
+JobHuntr is a professional web application that provides AI-powered CV analysis and job matching services. The application helps job seekers optimize their resumes for Applicant Tracking Systems (ATS) and improve their chances of getting hired.
 
-JobHuntr.co is a web application that helps job seekers optimize their CVs for Applicant Tracking Systems (ATS). Users can upload, paste, or link their CV, optionally provide a job posting, and receive AI-powered analysis including ATS compatibility scores, match scores, keyword analysis, and actionable improvement suggestions. The platform aims to increase users' chances of getting past automated screening systems by providing clear, data-driven insights.
+## Tech Stack
+- **Frontend**: React, TypeScript, Wouter, TanStack Query, Tailwind CSS, Shadcn UI
+- **Backend**: Express.js, Node.js, TypeScript
+- **Database**: PostgreSQL (Neon) with Drizzle ORM
+- **Authentication**: Replit Auth (OAuth with Google, GitHub, Email)
+- **AI Integration**: Google Gemini API (gemini-2.0-flash model)
+- **File Processing**: PDF, DOCX, TXT parsing
 
-## User Preferences
+## Features
 
-Preferred communication style: Simple, everyday language.
+### Core Features (MVP - Completed)
+1. **CV Input Methods**
+   - File upload (PDF, DOCX, TXT)
+   - Direct text paste
+   - LinkedIn import (planned)
 
-## System Architecture
+2. **ATS Compatibility Analysis**
+   - Comprehensive scoring (0-100)
+   - Section detection (Contact, Summary, Experience, Education, Skills)
+   - Format issue identification
+   - Strengths and weaknesses analysis
 
-### Frontend Architecture
+3. **Job Match Analysis**
+   - Match score against job postings (0-100)
+   - Keyword extraction and relevance scoring
+   - Missing skills identification
 
-**Technology Stack:**
-- React with TypeScript for type safety and component-based development
-- Vite as the build tool and development server for fast refresh and optimized builds
-- Wouter for lightweight client-side routing
-- TanStack Query (React Query) for server state management and data fetching
-- Shadcn/ui components built on Radix UI primitives for accessible, customizable UI components
-- Tailwind CSS for utility-first styling with custom design system
+4. **AI-Powered Suggestions**
+   - Job-specific recommendations when job posting provided
+   - General CV improvement suggestions otherwise
+   - Actionable feedback with specific prompts
 
-**Design System:**
-- Custom theme inspired by Linear and Notion with focus on clarity and professionalism
-- Typography: Inter/DM Sans for primary text, JetBrains Mono for metrics and scores
-- Color system using CSS custom properties with HSL values for consistent theming
-- Spacing primitives using Tailwind's standardized scale (3, 4, 6, 8, 12, 16, 20)
-- Component elevation system using subtle shadows and opacity variations
+5. **User Authentication**
+   - Replit Auth integration
+   - OAuth login (Google, GitHub, Email)
+   - User profile management
+   - Session persistence (7 days)
 
-**Key UI Components:**
-- Multi-method CV input (file upload, text paste, LinkedIn URL) using tab-based interface
-- Circular score gauges with animated SVG progress indicators
-- Insights cards displaying strengths and weaknesses
-- AI suggestions section with copy-to-clipboard functionality
-- Keywords section showing term frequency and relevance
+6. **Analysis History**
+   - Automatic saving when authenticated
+   - View past analyses
+   - Compare CV versions (planned)
+   - Delete history items
 
-**State Management:**
-- React Query for server state, caching, and automatic refetching
-- Local React state (useState) for form inputs and UI interactions
-- No global state management library needed due to simple data flow
+### Recent Changes (Latest Session)
+- ✅ Integrated Replit Auth for user authentication
+- ✅ Added PostgreSQL database with Drizzle ORM
+- ✅ Created database schema for users, sessions, and analyses
+- ✅ Built landing page for logged-out users
+- ✅ Updated App.tsx to handle authentication state
+- ✅ Added analysis history endpoints (GET, DELETE)
+- ✅ Implemented automatic analysis saving for authenticated users
+- ✅ Created user profile dropdown in header
+- ✅ Added theme toggle component
 
-### Backend Architecture
+## Database Schema
 
-**Technology Stack:**
-- Express.js as the web server framework
-- TypeScript for type-safe server code
-- Node.js runtime environment
+### Tables
+1. **users** - User accounts from Replit Auth
+   - id (varchar, primary key, UUID)
+   - email, firstName, lastName, profileImageUrl
+   - createdAt, updatedAt
 
-**API Design:**
-- RESTful endpoint at `/api/analyze` accepting multipart/form-data
-- File upload handling via Multer middleware with size limits (10MB) and type validation
-- Support for PDF, DOCX, and TXT file formats
+2. **sessions** - Session storage for Replit Auth
+   - sid (varchar, primary key)
+   - sess (jsonb)
+   - expire (timestamp)
 
-**File Processing:**
-- PDF parsing using pdf-parse library to extract text content
-- DOCX parsing using mammoth library for Word document text extraction
-- Plain text files processed directly from buffer
+3. **analyses** - Saved CV analysis results
+   - id (varchar, primary key, UUID)
+   - userId (foreign key to users)
+   - cvText, jobPostingText, fileName, fileType
+   - atsScore, matchScore
+   - strengths, weaknesses, suggestions, keywords (jsonb)
+   - rawParse (jsonb)
+   - createdAt
 
-**AI Integration:**
-- Google Gemini AI (via @google/genai) for intelligent CV analysis
-- Multiple AI analysis functions:
-  - `analyzeATSCompatibility`: Evaluates CV structure, formatting, and ATS-friendliness
-  - `analyzeJobMatch`: Compares CV against job posting for keyword matching
-  - `extractKeywords`: Identifies important terms with frequency and relevance scoring
-  - `generateGeneralSuggestions`: Provides actionable improvement recommendations
+## API Endpoints
 
-**Analysis Scoring System:**
-- ATS score (0-100) calculated from weighted components:
-  - Standard sections presence: 25%
-  - Format compatibility: 20%
-  - Keyword coverage: 30%
-  - Readability and clarity: 25%
-- Match score (0-100) when job posting provided, based on keyword overlap and relevance
+### Authentication
+- `GET /api/login` - Initiate login flow
+- `GET /api/logout` - Log out user
+- `GET /api/callback` - OAuth callback
+- `GET /api/auth/user` - Get current user (protected)
 
-**Request Validation:**
-- Zod schemas for runtime type checking and validation
-- Input validation for CV text minimum length (50 characters)
-- File type and size validation at middleware and application layers
+### Analysis
+- `POST /api/analyze` - Analyze CV (public, saves to history if authenticated)
+  - Accepts multipart form data with file upload or JSON with cvText
+  - Optional jobPostingText parameter
+  
+### History (Protected)
+- `GET /api/analyses` - Get all analyses for current user
+- `GET /api/analyses/:id` - Get specific analysis
+- `DELETE /api/analyses/:id` - Delete analysis
 
-**Development Features:**
-- Hot module replacement in development via Vite integration
-- Custom logging middleware for API request/response tracking
-- Error handling with descriptive error messages
+## Environment Variables
+- `DATABASE_URL` - PostgreSQL connection string (auto-configured)
+- `SESSION_SECRET` - Session encryption secret (auto-configured)
+- `GEMINI_API_KEY` - Google Gemini API key (required)
+- `REPL_ID` - Replit app ID (auto-configured)
+- `ISSUER_URL` - OIDC issuer URL (auto-configured)
 
-### Data Storage
+## Design Guidelines
+The application follows a clean, professional design inspired by Linear and Notion:
+- Neutral color palette with accent colors
+- Generous whitespace and padding
+- Consistent component hierarchy
+- Smooth hover states and transitions
+- Responsive layout for all screen sizes
+- Dark mode support
 
-**Current Implementation:**
-- In-memory storage using Map data structure (MemStorage class)
-- User schema defined but not actively used in current flow
-- Analysis results returned directly to client without persistence
+See `design_guidelines.md` for detailed design specifications.
 
-**Database Configuration:**
-- Drizzle ORM configured for PostgreSQL via @neondatabase/serverless
-- Schema location: `shared/schema.ts`
-- Migration output directory: `./migrations`
-- Database prepared for future user authentication and analysis history features
+## Important Files
 
-**Schema Definitions:**
-- User model with id, username fields (defined but unused)
-- CV analysis request/response schemas using Zod for validation
-- Keyword, Suggestion, and CVAnalysisResponse types for type safety
+### Server
+- `server/routes.ts` - API routes and authentication setup
+- `server/gemini.ts` - Google Gemini API integration with retry logic
+- `server/cv-parser.ts` - File parsing (PDF, DOCX, TXT)
+- `server/storage.ts` - Database operations
+- `server/replitAuth.ts` - Authentication middleware
+- `server/db.ts` - Database connection
 
-### External Dependencies
+### Client
+- `client/src/pages/home.tsx` - Main CV analysis page (authenticated)
+- `client/src/pages/landing.tsx` - Landing page (public)
+- `client/src/components/header.tsx` - Navigation with auth state
+- `client/src/hooks/useAuth.ts` - Authentication hook
 
-**AI Service:**
-- Google Gemini API (Developer API, not Vertex AI)
-- Used for natural language processing and CV analysis
-- API key configured via `GEMINI_API_KEY` environment variable
-- Recommended models: "gemini-2.5-flash" or "gemini-2.5-pro"
+### Shared
+- `shared/schema.ts` - Database schema and TypeScript types
 
-**Database:**
-- Neon Database (serverless PostgreSQL)
-- Connected via `DATABASE_URL` environment variable
-- Connection pooling managed by @neondatabase/serverless driver
-- Currently configured but not actively used for data persistence
+## Development
 
-**UI Component Library:**
-- Radix UI primitives for headless, accessible components
-- Shadcn/ui configuration with "new-york" style preset
-- Components aliased to `@/components` for clean imports
+### Running the Application
+```bash
+npm run dev
+```
+Starts the Express server and Vite dev server on port 5000.
 
-**Fonts:**
-- Google Fonts for Inter and JetBrains Mono typefaces
-- Preconnected to fonts.googleapis.com and fonts.gstatic.com for performance
+### Database Migrations
+```bash
+npm run db:push
+```
+Pushes schema changes to the database. Never use `--force` unless needed.
 
-**Build and Development Tools:**
-- Replit-specific plugins for dev banner, error overlay, and cartographer (development only)
-- ESBuild for server-side bundling in production
-- TypeScript compiler for type checking (check script)
+## Next Features (Planned)
+1. LinkedIn profile import
+2. Analysis history UI page
+3. CV version comparison
+4. PDF export of analysis results
+5. Embeddings-based semantic matching
+6. Batch analysis for multiple CVs
+7. Custom ATS rules configuration
+8. Industry-specific optimization
 
-**Session Management:**
-- connect-pg-simple for PostgreSQL session store (configured but not actively used)
-- Session infrastructure prepared for future authentication features
+## Known Issues
+- None currently
+
+## Performance Notes
+- Gemini API has rate limits - retry logic implemented with exponential backoff
+- Analysis typically takes 3-5 seconds
+- File uploads limited to 10MB
+- Session TTL: 7 days
+
+## Testing
+- Manual testing completed for core flows
+- Authenticated and unauthenticated user experiences verified
+- File upload and text paste tested
+- Analysis saving to database confirmed
+
+## Credits
+Built with Google Gemini AI for intelligent CV analysis.

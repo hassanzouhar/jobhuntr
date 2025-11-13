@@ -9,6 +9,8 @@ import {
   generateGeneralSuggestions,
 } from "./gemini";
 import { cvAnalysisRequestSchema } from "@shared/schema";
+import { setupAuth, isAuthenticated } from "./replitAuth";
+import { storage } from "./storage";
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -32,6 +34,22 @@ const upload = multer({
 });
 
 export async function registerRoutes(app: Express): Promise<Server> {
+  // Setup authentication
+  await setupAuth(app);
+
+  // Auth routes
+  app.get('/api/auth/user', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const user = await storage.getUser(userId);
+      res.json(user);
+    } catch (error) {
+      console.error("Error fetching user:", error);
+      res.status(500).json({ message: "Failed to fetch user" });
+    }
+  });
+
+  // Analysis endpoint - optionally save to history if user is logged in
   app.post("/api/analyze", upload.single("file"), async (req, res) => {
     try {
       let cvText = "";
@@ -106,12 +124,96 @@ export async function registerRoutes(app: Express): Promise<Server> {
         },
       };
 
+      // Save to history if user is authenticated
+      if (req.isAuthenticated && req.isAuthenticated()) {
+        const user = req.user as any;
+        const userId = user?.claims?.sub;
+        if (userId) {
+          try {
+            await storage.createAnalysis({
+              userId,
+              cvText,
+              jobPostingText: jobPostingText || null,
+              fileName: req.file?.originalname || null,
+              fileType: req.file ? req.file.mimetype : "paste",
+              atsScore: finalATSScore,
+              matchScore,
+              strengths: response.strengths,
+              weaknesses: response.weaknesses,
+              suggestions: allSuggestions,
+              keywords: keywordAnalysis.keywords,
+              rawParse: response.rawParse,
+            });
+          } catch (saveError) {
+            console.error("Error saving analysis:", saveError);
+            // Continue anyway - don't fail the request
+          }
+        }
+      }
+
       res.json(response);
     } catch (error: any) {
       console.error("Analysis error:", error);
       res.status(500).json({
         message: error.message || "Failed to analyze CV. Please try again.",
       });
+    }
+  });
+
+  // Get analysis history (protected)
+  app.get("/api/analyses", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const analyses = await storage.getAnalysesByUser(userId);
+      res.json(analyses);
+    } catch (error) {
+      console.error("Error fetching analyses:", error);
+      res.status(500).json({ message: "Failed to fetch analyses" });
+    }
+  });
+
+  // Get single analysis (protected)
+  app.get("/api/analyses/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const analysis = await storage.getAnalysisById(req.params.id);
+      
+      if (!analysis) {
+        return res.status(404).json({ message: "Analysis not found" });
+      }
+      
+      // Verify ownership
+      if (analysis.userId !== userId) {
+        return res.status(403).json({ message: "Forbidden" });
+      }
+      
+      res.json(analysis);
+    } catch (error) {
+      console.error("Error fetching analysis:", error);
+      res.status(500).json({ message: "Failed to fetch analysis" });
+    }
+  });
+
+  // Delete analysis (protected)
+  app.delete("/api/analyses/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const analysis = await storage.getAnalysisById(req.params.id);
+      
+      if (!analysis) {
+        return res.status(404).json({ message: "Analysis not found" });
+      }
+      
+      // Verify ownership
+      if (analysis.userId !== userId) {
+        return res.status(403).json({ message: "Forbidden" });
+      }
+      
+      await storage.deleteAnalysis(req.params.id, userId);
+      res.json({ message: "Analysis deleted successfully" });
+    } catch (error) {
+      console.error("Error deleting analysis:", error);
+      res.status(500).json({ message: "Failed to delete analysis" });
     }
   });
 

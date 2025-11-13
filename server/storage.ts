@@ -1,38 +1,78 @@
-import { type User, type InsertUser } from "@shared/schema";
-import { randomUUID } from "crypto";
-
-// modify the interface with any CRUD methods
-// you might need
+import {
+  users,
+  analyses,
+  type User,
+  type UpsertUser,
+  type Analysis,
+  type InsertAnalysis,
+} from "@shared/schema";
+import { db } from "./db";
+import { eq, desc } from "drizzle-orm";
 
 export interface IStorage {
+  // User operations (required for Replit Auth)
   getUser(id: string): Promise<User | undefined>;
-  getUserByUsername(username: string): Promise<User | undefined>;
-  createUser(user: InsertUser): Promise<User>;
+  upsertUser(user: UpsertUser): Promise<User>;
+  
+  // Analysis operations
+  createAnalysis(analysis: InsertAnalysis): Promise<Analysis>;
+  getAnalysesByUser(userId: string): Promise<Analysis[]>;
+  getAnalysisById(id: string): Promise<Analysis | undefined>;
+  deleteAnalysis(id: string, userId: string): Promise<void>;
 }
 
-export class MemStorage implements IStorage {
-  private users: Map<string, User>;
-
-  constructor() {
-    this.users = new Map();
-  }
-
+export class DatabaseStorage implements IStorage {
+  // User operations
   async getUser(id: string): Promise<User | undefined> {
-    return this.users.get(id);
-  }
-
-  async getUserByUsername(username: string): Promise<User | undefined> {
-    return Array.from(this.users.values()).find(
-      (user) => user.username === username,
-    );
-  }
-
-  async createUser(insertUser: InsertUser): Promise<User> {
-    const id = randomUUID();
-    const user: User = { ...insertUser, id };
-    this.users.set(id, user);
+    const [user] = await db.select().from(users).where(eq(users.id, id));
     return user;
   }
+
+  async upsertUser(userData: UpsertUser): Promise<User> {
+    const [user] = await db
+      .insert(users)
+      .values(userData)
+      .onConflictDoUpdate({
+        target: users.id,
+        set: {
+          ...userData,
+          updatedAt: new Date(),
+        },
+      })
+      .returning();
+    return user;
+  }
+
+  // Analysis operations
+  async createAnalysis(analysisData: InsertAnalysis): Promise<Analysis> {
+    const [analysis] = await db
+      .insert(analyses)
+      .values(analysisData)
+      .returning();
+    return analysis;
+  }
+
+  async getAnalysesByUser(userId: string): Promise<Analysis[]> {
+    return await db
+      .select()
+      .from(analyses)
+      .where(eq(analyses.userId, userId))
+      .orderBy(desc(analyses.createdAt));
+  }
+
+  async getAnalysisById(id: string): Promise<Analysis | undefined> {
+    const [analysis] = await db
+      .select()
+      .from(analyses)
+      .where(eq(analyses.id, id));
+    return analysis;
+  }
+
+  async deleteAnalysis(id: string, userId: string): Promise<void> {
+    await db
+      .delete(analyses)
+      .where(eq(analyses.id, id));
+  }
 }
 
-export const storage = new MemStorage();
+export const storage = new DatabaseStorage();
