@@ -584,3 +584,129 @@ Return JSON in this exact format:
     }
   });
 }
+
+export interface SectionAnalysisResult {
+  score: number; // 0-5 rating
+  rationale: string;
+  prioritizedIssues: string[];
+  improvementDraft: string;
+  alignmentFlag: boolean;
+  tokensUsed?: number;
+}
+
+export interface SectionAnalysisInput {
+  sectionType: 'summary' | 'experience' | 'education' | 'skills' | 'other';
+  sectionContent: string;
+  sectionIndex?: number | null;
+  previousSuggestion?: string;
+  cvContext?: {
+    jobTitle?: string;
+    company?: string;
+    targetRole?: string;
+  };
+}
+
+export async function analyzeSectionIncremental(input: SectionAnalysisInput): Promise<SectionAnalysisResult> {
+  return retryWithBackoff(async () => {
+    try {
+      const { sectionType, sectionContent, sectionIndex, previousSuggestion, cvContext } = input;
+      
+      // Build contextual prompt based on section type
+      const scoringRules = getScoringRulesForSection(sectionType);
+      const contextDescription = cvContext 
+        ? `Context: ${cvContext.jobTitle ? `Job: ${cvContext.jobTitle}` : ''}${cvContext.company ? ` at ${cvContext.company}` : ''}${cvContext.targetRole ? ` | Target: ${cvContext.targetRole}` : ''}`
+        : '';
+      
+      const previousContext = previousSuggestion 
+        ? `\n\nPrevious AI Suggestion (for reference):\n${previousSuggestion}`
+        : '';
+      
+      const systemPrompt = `You are an expert CV optimizer specializing in ${sectionType} sections.
+
+Analyze this CV ${sectionType} section and provide focused, actionable feedback.
+
+${scoringRules}
+
+${contextDescription}${previousContext}
+
+Provide your analysis in this exact JSON format:
+{
+  "score": number (0-5, where 5 is excellent),
+  "rationale": "Brief explanation of the score",
+  "prioritizedIssues": ["Top issue 1", "Top issue 2", "Top issue 3"],
+  "improvementDraft": "Your improved version of this section",
+  "alignmentFlag": boolean (true if improvements align with best practices)
+}`;
+
+      const response = await ai.models.generateContent({
+        model: "gemini-2.0-flash",
+        config: {
+          systemInstruction: systemPrompt,
+          responseMimeType: "application/json"
+        },
+        contents: `Section Type: ${sectionType}${sectionIndex !== null && sectionIndex !== undefined ? ` (Entry #${sectionIndex + 1})` : ''}\n\nSection Content:\n${sectionContent}`
+      });
+
+      const rawJson = response.text;
+      if (!rawJson) {
+        throw new Error("Empty response from Gemini");
+      }
+
+      const data: SectionAnalysisResult = JSON.parse(rawJson);
+      
+      // Estimate token usage (rough approximation)
+      const tokensUsed = Math.ceil((sectionContent.length + systemPrompt.length) / 4);
+      data.tokensUsed = tokensUsed;
+      
+      return data;
+    } catch (error) {
+      console.error("Incremental section analysis error:", error);
+      throw new Error(`Failed to analyze section: ${error}`);
+    }
+  });
+}
+
+function getScoringRulesForSection(sectionType: string): string {
+  switch (sectionType) {
+    case 'summary':
+      return `**Scoring Rules for Summary:**
+- Strong opening hook that captures attention
+- Clear value proposition and unique strengths
+- Quantified achievements where possible
+- Alignment with target role (if known)
+- Concise yet comprehensive (2-4 sentences ideal)`;
+    
+    case 'experience':
+      return `**Scoring Rules for Experience:**
+- Starts with strong action verbs (led, developed, achieved)
+- Uses STAR method (Situation, Task, Action, Result)
+- Includes quantifiable metrics and outcomes
+- Avoids buzzwords and vague language
+- Demonstrates impact and value delivered
+- Bullet points are 1-2 lines each, not full paragraphs`;
+    
+    case 'education':
+      return `**Scoring Rules for Education:**
+- Clear degree, school, and graduation year
+- Relevant coursework or honors (if applicable)
+- GPA if strong (3.5+ typically)
+- Relevant projects or thesis work
+- Concise and well-formatted`;
+    
+    case 'skills':
+      return `**Scoring Rules for Skills:**
+- Organized by category (technical, tools, languages, etc.)
+- Skills are specific and verifiable (not "fast learner")
+- Relevant to target role
+- Balanced between hard and soft skills
+- No overuse of buzzwords`;
+    
+    default:
+      return `**General Scoring Rules:**
+- Clear and concise content
+- Professional language
+- Proper formatting and structure
+- Relevant information
+- No spelling or grammar errors`;
+  }
+}
