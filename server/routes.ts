@@ -528,7 +528,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           const updatedUsage = await creditsService.getOrCreateUsage(userId);
           (response as any).usageInfo = {
             usedFree: consumption.usedFree,
-            freeAnalysesRemaining: 1 - updatedUsage.freeAnalysesUsed,
+            freeAnalysesRemaining: 10 - updatedUsage.freeAnalysesUsed,
             creditsRemaining: updatedUsage.creditsBalance,
           };
         } catch (saveError) {
@@ -612,7 +612,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const usage = await creditsService.getOrCreateUsage(userId);
       res.json({
         freeAnalysesUsed: usage.freeAnalysesUsed,
-        freeAnalysesLimit: 1,
+        freeAnalysesLimit: 10,
         creditsBalance: usage.creditsBalance,
       });
     } catch (error) {
