@@ -388,7 +388,7 @@ export default function Home() {
                     )}
                     {showEditButton && selectedCVId && (
                       <Button
-                        onClick={() => navigate(`/cv-builder?id=${selectedCVId}`)}
+                        onClick={() => navigate(`/cv-builder/${selectedCVId}`)}
                         variant="default"
                         size="lg"
                         data-testid="button-edit-cv"
@@ -419,7 +419,7 @@ export default function Home() {
                         <Button
                           variant="outline"
                           size="sm"
-                          onClick={() => navigate(`/cv-builder?id=${analysisSession.savedCVId}`)}
+                          onClick={() => navigate(`/cv-builder/${analysisSession.savedCVId}`)}
                           data-testid="button-continue-editing"
                         >
                           <Edit className="w-4 h-4 mr-2" />

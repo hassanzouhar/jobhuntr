@@ -262,7 +262,7 @@ export default function MyCVs() {
                       <Button
                         variant="outline"
                         size="sm"
-                        onClick={() => setLocation(`/cv-builder?id=${cv.id}`)}
+                        onClick={() => setLocation(`/cv-builder/${cv.id}`)}
                         className="flex-1"
                         data-testid={`button-edit-${cv.id}`}
                       >
