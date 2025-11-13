@@ -47,7 +47,13 @@ JobHuntr is a professional web application that provides AI-powered CV analysis 
    - Compare CV versions (planned)
    - Delete history items
 
-### Recent Changes (Latest Session)
+### Recent Changes (Latest Session - Bug Fixes)
+- ✅ **Fixed infinite 401 polling loop** - Updated useAuth hook to return null on 401 instead of throwing errors, preventing infinite refetch loop
+- ✅ **Fixed TypeScript errors** - Added explicit Zod schema overrides in createInsertSchema for JSONB array fields to ensure proper type inference
+- ✅ **Fixed DOM nesting warnings** - Removed Link wrappers around Button components in navigation, using onClick handlers instead
+- ✅ **Verified theme toggle** - Component works correctly at runtime (LSP error is caching issue only)
+
+### Previous Session Changes
 - ✅ Integrated Replit Auth for user authentication
 - ✅ Added PostgreSQL database with Drizzle ORM
 - ✅ Created database schema for users, sessions, and analyses
@@ -160,7 +166,8 @@ Pushes schema changes to the database. Never use `--force` unless needed.
 8. Industry-specific optimization
 
 ## Known Issues
-- None currently
+- Browser console may show 401 status for /api/auth/user when not logged in - this is expected HTTP behavior and not a bug
+- Gemini API may hit rate limits during heavy usage (429 errors) - retry logic with exponential backoff is in place
 
 ## Performance Notes
 - Gemini API has rate limits - retry logic implemented with exponential backoff
