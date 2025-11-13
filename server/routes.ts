@@ -10,14 +10,18 @@ import {
   analyzeCVDimensions,
   analyzeBulletPoints,
   analyzeJobMatchDetailed,
+  analyzeSectionIncremental,
   type DimensionalScores,
   type BulletPointAnalysis,
   type JobMatchDetails,
 } from "./gemini";
 import { cvAnalysisRequestSchema, insertCvSchema, patchCvSchema, type InsertCV, type CV, type PatchCV } from "@shared/schema";
+import { z } from "zod";
 import { setupAuth, isAuthenticated } from "./replitAuth";
-import { storage } from "./storage";
+import { storage, computeContentHash } from "./storage";
 import { creditsService } from "./credits";
+import { db } from "./db";
+import { cvSectionAnalyses, userUsage, creditLedger } from "@shared/schema";
 import { createCheckoutSession, handleSuccessfulPayment, constructWebhookEvent, CREDIT_PACKAGES, type PackageType } from "./stripe";
 
 // Helper function to escape HTML to prevent XSS
@@ -1039,6 +1043,231 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Error exporting CV as HTML:", error);
       res.status(500).json({ message: "Failed to export CV" });
+    }
+  });
+
+  // Validation schema for section analysis request
+  const sectionAnalysisRequestSchema = z.object({
+    content: z.string().min(1, "Content cannot be empty").max(5000, "Content too long (max 5000 characters)"),
+  });
+
+  // Helper to extract minimal CV context for AI analysis
+  function extractSectionContext(cv: CV, sectionType: string, sectionIndexStr: string | undefined) {
+    const sectionIndex = sectionIndexStr && sectionIndexStr !== 'null' ? parseInt(sectionIndexStr, 10) : null;
+    
+    if (sectionType === 'experience' && sectionIndex !== null && !isNaN(sectionIndex)) {
+      const experience = cv.experiences[sectionIndex];
+      if (experience) {
+        return {
+          jobTitle: experience.title,
+          company: experience.company,
+        };
+      }
+    }
+    
+    // For other sections or if experience not found, return minimal context
+    return {};
+  }
+
+  // Incremental section analysis endpoint
+  app.post("/api/cvs/:cvId/sections/:sectionType/analyze", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const { cvId, sectionType } = req.params;
+      const sectionIndexStr = req.query.index; // Optional query param for indexed sections
+      
+      // Validate section type
+      const validSectionTypes = ['summary', 'experience', 'education', 'skills', 'other'];
+      if (!validSectionTypes.includes(sectionType)) {
+        return res.status(400).json({ message: "Invalid section type" });
+      }
+      
+      // Parse and validate sectionIndex
+      let sectionIndex: number | null = null;
+      if (sectionIndexStr !== undefined && sectionIndexStr !== null && sectionIndexStr !== '') {
+        const parsed = parseInt(sectionIndexStr, 10);
+        if (isNaN(parsed) || parsed < 0) {
+          return res.status(400).json({ message: "Invalid section index" });
+        }
+        sectionIndex = parsed;
+      }
+      
+      // Validate request body
+      const validation = sectionAnalysisRequestSchema.safeParse(req.body);
+      if (!validation.success) {
+        return res.status(400).json({ 
+          message: "Invalid request body", 
+          errors: validation.error.errors 
+        });
+      }
+      const { content } = validation.data;
+      
+      // Validate CV ownership
+      const cv = await storage.getCV(cvId, userId);
+      if (!cv) {
+        return res.status(404).json({ message: "CV not found" });
+      }
+      
+      // Validate section index is within bounds for indexed sections
+      if (sectionIndex !== null && sectionType === 'experience') {
+        if (sectionIndex >= cv.experiences.length) {
+          return res.status(400).json({ message: "Section index out of range" });
+        }
+      } else if (sectionIndex !== null && sectionType === 'education') {
+        if (sectionIndex >= cv.education.length) {
+          return res.status(400).json({ message: "Section index out of range" });
+        }
+      }
+      
+      // Compute content hash
+      const contentHash = computeContentHash(content);
+      
+      // Check if existing analysis has same hash (optimization: skip AI if unchanged)
+      const existing = await storage.getSectionAnalysis(cvId, sectionType, sectionIndex);
+      if (existing && existing.contentHash === contentHash) {
+        // Content unchanged - return existing analysis without AI call or credit deduction
+        return res.json(existing);
+      }
+      
+      // Check if user can perform analysis (has credits or free analyses remaining)
+      const canAnalyze = await creditsService.canPerformAnalysis(userId);
+      if (!canAnalyze.allowed) {
+        return res.status(402).json({ 
+          message: "Insufficient credits", 
+          reason: canAnalyze.reason 
+        });
+      }
+      
+      // Get previous suggestion for context (if exists)
+      const previousSuggestion = existing?.analysisResult?.improvementDraft;
+      
+      // Extract minimal CV context for better AI analysis
+      const cvContext = extractSectionContext(cv, sectionType, sectionIndexStr);
+      
+      // Call AI to analyze section
+      const analysisResult = await analyzeSectionIncremental({
+        sectionType: sectionType as any,
+        sectionContent: content,
+        sectionIndex,
+        previousSuggestion,
+        cvContext,
+      });
+      
+      // Perform database operations and credit deduction in a transaction
+      const saved = await db.transaction(async (tx) => {
+        // Upsert section analysis
+        const analysisData = {
+          cvId,
+          sectionType,
+          sectionIndex,
+          contentHash,
+          analysisResult: {
+            ...analysisResult,
+            metadata: {
+              ...analysisResult.metadata,
+              tokensUsed: analysisResult.tokensUsed,
+              aiModel: 'gemini-2.0-flash',
+              previousSuggestion: previousSuggestion || undefined,
+            },
+          },
+        };
+        
+        // Manually perform upsert within transaction
+        const existingInTx = await tx.query.cvSectionAnalyses.findFirst({
+          where: (cvSectionAnalyses: any, { eq, and, isNull }: any) => 
+            and(
+              eq(cvSectionAnalyses.cvId, cvId),
+              eq(cvSectionAnalyses.sectionType, sectionType),
+              sectionIndex !== null 
+                ? eq(cvSectionAnalyses.sectionIndex, sectionIndex)
+                : isNull(cvSectionAnalyses.sectionIndex)
+            ),
+        });
+        
+        let result;
+        if (existingInTx) {
+          const [updated] = await tx
+            .update(cvSectionAnalyses)
+            .set({
+              ...analysisData,
+              updatedAt: new Date(),
+            })
+            .where(
+              and(
+                eq(cvSectionAnalyses.cvId, cvId),
+                eq(cvSectionAnalyses.sectionType, sectionType),
+                sectionIndex !== null
+                  ? eq(cvSectionAnalyses.sectionIndex, sectionIndex)
+                  : isNull(cvSectionAnalyses.sectionIndex)
+              )
+            )
+            .returning();
+          result = updated;
+        } else {
+          const [inserted] = await tx
+            .insert(cvSectionAnalyses)
+            .values(analysisData)
+            .returning();
+          result = inserted;
+        }
+        
+        // Deduct credit (similar to consumeAnalysis logic)
+        // Lock user usage row to prevent race conditions
+        const [usage] = await tx
+          .select()
+          .from(userUsage)
+          .where(eq(userUsage.userId, userId))
+          .for("update");
+        
+        if (!usage) {
+          throw new Error("User usage not found");
+        }
+        
+        const FREE_LIMIT = 10;
+        if (usage.freeAnalysesUsed < FREE_LIMIT) {
+          await tx
+            .update(userUsage)
+            .set({
+              freeAnalysesUsed: usage.freeAnalysesUsed + 1,
+              updatedAt: new Date(),
+            })
+            .where(eq(userUsage.userId, userId));
+          
+          await tx.insert(creditLedger).values({
+            userId,
+            delta: 0,
+            reason: "section_analysis_free",
+            metadata: { sectionType, cvId, sectionIndex },
+          });
+        } else if (usage.creditsBalance >= 1) {
+          await tx
+            .update(userUsage)
+            .set({
+              creditsBalance: usage.creditsBalance - 1,
+              updatedAt: new Date(),
+            })
+            .where(eq(userUsage.userId, userId));
+          
+          await tx.insert(creditLedger).values({
+            userId,
+            delta: -1,
+            reason: "section_analysis_consumed",
+            metadata: { sectionType, cvId, sectionIndex },
+          });
+        } else {
+          throw new Error("Insufficient credits");
+        }
+        
+        return result;
+      });
+      
+      res.json(saved);
+    } catch (error: any) {
+      console.error("Section analysis error:", error);
+      if (error.message?.includes("Gemini") || error.message?.includes("Insufficient")) {
+        return res.status(502).json({ message: "AI service unavailable or insufficient credits" });
+      }
+      res.status(500).json({ message: error.message || "Failed to analyze section" });
     }
   });
 

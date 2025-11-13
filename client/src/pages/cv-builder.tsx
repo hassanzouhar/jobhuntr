@@ -13,6 +13,7 @@ import { insertCvSchema, type InsertCV, type CV } from "@shared/schema";
 import { Plus, Trash2, Save, Download, ArrowLeft } from "lucide-react";
 import { z } from "zod";
 import { useState, useEffect, useMemo } from "react";
+import { SectionAnalysisPanel } from "@/components/section-analysis-panel";
 
 // Form CV type without userId (server-controlled)
 type FormCV = Omit<InsertCV, "userId">;
@@ -384,6 +385,16 @@ export default function CVBuilder() {
                     </FormItem>
                   )}
                 />
+                
+                {/* Section Analysis Panel - only show when editing existing CV */}
+                {id && (
+                  <SectionAnalysisPanel
+                    cvId={id}
+                    sectionType="summary"
+                    sectionContent={form.watch("profile") || ""}
+                    sectionLabel="Profile Summary"
+                  />
+                )}
               </CardContent>
             </Card>
 
@@ -497,6 +508,22 @@ export default function CVBuilder() {
                         </FormItem>
                       )}
                     />
+                    
+                    {/* Section Analysis Panel - only show when editing existing CV */}
+                    {id && (
+                      <SectionAnalysisPanel
+                        cvId={id}
+                        sectionType="experience"
+                        sectionIndex={index}
+                        sectionContent={(() => {
+                          const exp = form.watch(`experiences.${index}`);
+                          if (!exp) return "";
+                          const bullets = Array.isArray(exp.bullets) ? exp.bullets.filter((b: string) => b?.trim()).join('\n') : '';
+                          return `${exp.title || ''} at ${exp.company || ''}\n${bullets}`;
+                        })()}
+                        sectionLabel={`Experience ${index + 1}`}
+                      />
+                    )}
                   </div>
                 ))}
                 <Button
