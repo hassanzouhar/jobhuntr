@@ -46,7 +46,20 @@ export const analyses = pgTable("analyses", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
-export const insertAnalysisSchema = createInsertSchema(analyses).omit({
+export const insertAnalysisSchema = createInsertSchema(analyses, {
+  strengths: z.array(z.string()),
+  weaknesses: z.array(z.string()),
+  suggestions: z.array(z.object({
+    id: z.string(),
+    label: z.string(),
+    prompt: z.string(),
+  })),
+  keywords: z.array(z.object({
+    term: z.string(),
+    count: z.number(),
+    relevance: z.number(),
+  })),
+}).omit({
   id: true,
   createdAt: true,
 });

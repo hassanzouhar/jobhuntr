@@ -14,7 +14,7 @@ import {
 
 export function Header() {
   const { user, isAuthenticated } = useAuth();
-  const [location] = useLocation();
+  const [location, navigate] = useLocation();
 
   const getInitials = (firstName?: string | null, lastName?: string | null) => {
     if (firstName && lastName) {
@@ -39,25 +39,23 @@ export function Header() {
           
           {isAuthenticated && (
             <nav className="flex items-center gap-1">
-              <Link href="/">
-                <Button
-                  variant={location === "/" ? "secondary" : "ghost"}
-                  size="sm"
-                  data-testid="link-analyze"
-                >
-                  Analyze
-                </Button>
-              </Link>
-              <Link href="/history">
-                <Button
-                  variant={location === "/history" ? "secondary" : "ghost"}
-                  size="sm"
-                  data-testid="link-history"
-                >
-                  <History className="w-4 h-4 mr-2" />
-                  History
-                </Button>
-              </Link>
+              <Button
+                variant={location === "/" ? "secondary" : "ghost"}
+                size="sm"
+                onClick={() => navigate("/")}
+                data-testid="link-analyze"
+              >
+                Analyze
+              </Button>
+              <Button
+                variant={location === "/history" ? "secondary" : "ghost"}
+                size="sm"
+                onClick={() => navigate("/history")}
+                data-testid="link-history"
+              >
+                <History className="w-4 h-4 mr-2" />
+                History
+              </Button>
             </nav>
           )}
         </div>
