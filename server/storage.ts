@@ -7,7 +7,7 @@ import {
   type InsertAnalysis,
 } from "@shared/schema";
 import { db } from "./db";
-import { eq, desc } from "drizzle-orm";
+import { eq, desc, and } from "drizzle-orm";
 
 export interface IStorage {
   // User operations (required for Replit Auth)
@@ -69,9 +69,10 @@ export class DatabaseStorage implements IStorage {
   }
 
   async deleteAnalysis(id: string, userId: string): Promise<void> {
+    // Enforce ownership - only delete if both id and userId match
     await db
       .delete(analyses)
-      .where(eq(analyses.id, id));
+      .where(and(eq(analyses.id, id), eq(analyses.userId, userId)));
   }
 }
 

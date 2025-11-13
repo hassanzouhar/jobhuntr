@@ -1,8 +1,9 @@
-import { Briefcase } from "lucide-react";
+import { Briefcase, History } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/useAuth";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Link, useLocation } from "wouter";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -13,6 +14,7 @@ import {
 
 export function Header() {
   const { user, isAuthenticated } = useAuth();
+  const [location] = useLocation();
 
   const getInitials = (firstName?: string | null, lastName?: string | null) => {
     if (firstName && lastName) {
@@ -25,11 +27,39 @@ export function Header() {
   return (
     <header className="sticky top-0 z-50 w-full border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
       <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-md bg-primary flex items-center justify-center">
-            <Briefcase className="w-5 h-5 text-primary-foreground" />
-          </div>
-          <span className="text-xl font-semibold">JobHuntr</span>
+        <div className="flex items-center gap-8">
+          <Link href="/" data-testid="link-home">
+            <div className="flex items-center gap-3 cursor-pointer hover-elevate">
+              <div className="w-9 h-9 rounded-md bg-primary flex items-center justify-center">
+                <Briefcase className="w-5 h-5 text-primary-foreground" />
+              </div>
+              <span className="text-xl font-semibold">JobHuntr</span>
+            </div>
+          </Link>
+          
+          {isAuthenticated && (
+            <nav className="flex items-center gap-1">
+              <Link href="/">
+                <Button
+                  variant={location === "/" ? "secondary" : "ghost"}
+                  size="sm"
+                  data-testid="link-analyze"
+                >
+                  Analyze
+                </Button>
+              </Link>
+              <Link href="/history">
+                <Button
+                  variant={location === "/history" ? "secondary" : "ghost"}
+                  size="sm"
+                  data-testid="link-history"
+                >
+                  <History className="w-4 h-4 mr-2" />
+                  History
+                </Button>
+              </Link>
+            </nav>
+          )}
         </div>
         
         <div className="flex items-center gap-2">
