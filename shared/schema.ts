@@ -252,22 +252,22 @@ export const patchCvSchema = z.object({
     location: z.string().optional(),
   }).optional(),
   profile: z.string().optional(),
-  // For arrays, require id for existing items
-  // When adding new items, all fields must be provided (validated at runtime)
+  // For arrays, id is optional (new entries don't need to provide one)
+  // Server generates IDs for new entries
   experiences: z.array(z.object({
-    id: z.string(),
+    id: z.string().optional(), // Optional - server generates for new entries
     title: z.string(),
     company: z.string(),
     location: z.string().optional(),
     dateRange: z.string(),
     bullets: z.array(z.string()),
-  }).partial().required({ id: true })).optional(),
+  }).partial()).optional(),
   education: z.array(z.object({
-    id: z.string(),
+    id: z.string().optional(), // Optional - server generates for new entries
     degree: z.string(),
     school: z.string(),
     years: z.string(),
-  }).partial().required({ id: true })).optional(),
+  }).partial()).optional(),
   skills: z.array(z.string()).optional(),
   certifications: z.array(z.string()).optional(),
   languages: z.array(z.string()).optional(),

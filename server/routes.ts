@@ -14,6 +14,101 @@ import { storage } from "./storage";
 import { creditsService } from "./credits";
 import { createCheckoutSession, handleSuccessfulPayment, constructWebhookEvent, CREDIT_PACKAGES, type PackageType } from "./stripe";
 
+// Helper function to escape HTML to prevent XSS
+function escapeHTML(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
+
+// Helper function to generate HTML from CV data
+function generateCVHTML(cv: CV): string {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>${escapeHTML(cv.name)}</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 800px; margin: 0 auto; padding: 20px; line-height: 1.6; }
+    h1 { color: #333; border-bottom: 2px solid #333; padding-bottom: 10px; }
+    h2 { color: #555; margin-top: 30px; }
+    .contact-info { margin-bottom: 20px; }
+    .section { margin-bottom: 30px; }
+    .experience, .education { margin-bottom: 20px; }
+    .title { font-weight: bold; }
+    .company, .school { font-style: italic; }
+    .date-range, .years { color: #666; }
+    ul { margin: 5px 0; }
+    .skills, .certifications, .languages { display: flex; flex-wrap: wrap; gap: 10px; }
+    .badge { background: #f0f0f0; padding: 5px 10px; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <h1>${escapeHTML(cv.contactInfo.fullName)}</h1>
+  <div class="contact-info">
+    <p><strong>Email:</strong> ${escapeHTML(cv.contactInfo.email)}</p>
+    ${cv.contactInfo.phone ? `<p><strong>Phone:</strong> ${escapeHTML(cv.contactInfo.phone)}</p>` : ''}
+    ${cv.contactInfo.linkedin ? `<p><strong>LinkedIn:</strong> ${escapeHTML(cv.contactInfo.linkedin)}</p>` : ''}
+    ${cv.contactInfo.location ? `<p><strong>Location:</strong> ${escapeHTML(cv.contactInfo.location)}</p>` : ''}
+  </div>
+  
+  ${cv.profile ? `<div class="section"><h2>Profile</h2><p>${escapeHTML(cv.profile)}</p></div>` : ''}
+  
+  <div class="section">
+    <h2>Experience</h2>
+    ${cv.experiences.map(exp => `
+      <div class="experience">
+        <div class="title">${escapeHTML(exp.title)}</div>
+        <div class="company">${escapeHTML(exp.company)}${exp.location ? ` - ${escapeHTML(exp.location)}` : ''}</div>
+        <div class="date-range">${escapeHTML(exp.dateRange)}</div>
+        <ul>${exp.bullets.map(bullet => `<li>${escapeHTML(bullet)}</li>`).join('')}</ul>
+      </div>
+    `).join('')}
+  </div>
+  
+  <div class="section">
+    <h2>Education</h2>
+    ${cv.education.map(edu => `
+      <div class="education">
+        <div class="title">${escapeHTML(edu.degree)}</div>
+        <div class="school">${escapeHTML(edu.school)}</div>
+        <div class="years">${escapeHTML(edu.years)}</div>
+      </div>
+    `).join('')}
+  </div>
+  
+  <div class="section">
+    <h2>Skills</h2>
+    <div class="skills">
+      ${cv.skills.map(skill => `<span class="badge">${escapeHTML(skill)}</span>`).join('')}
+    </div>
+  </div>
+  
+  ${cv.certifications && cv.certifications.length > 0 ? `
+    <div class="section">
+      <h2>Certifications</h2>
+      <div class="certifications">
+        ${cv.certifications.map(cert => `<span class="badge">${escapeHTML(cert)}</span>`).join('')}
+      </div>
+    </div>
+  ` : ''}
+  
+  ${cv.languages && cv.languages.length > 0 ? `
+    <div class="section">
+      <h2>Languages</h2>
+      <div class="languages">
+        ${cv.languages.map(lang => `<span class="badge">${escapeHTML(lang)}</span>`).join('')}
+      </div>
+    </div>
+  ` : ''}
+</body>
+</html>`;
+}
+
 // Helper function to merge CV patches with existing CV data
 function applyCvPatch(existing: CV, patch: PatchCV): Partial<InsertCV> {
   const result: any = {};
@@ -60,55 +155,58 @@ function applyCvPatch(existing: CV, patch: PatchCV): Partial<InsertCV> {
     result.contactInfo = merged;
   }
   
-  // Experiences - merge by id, preserve untouched entries
-  // At least one experience must remain after merge
+  // Experiences - treat patch array as complete desired set
+  // At least one experience must remain
   if (patch.experiences) {
-    const patchMap = new Map(patch.experiences.map(exp => [exp.id, exp]));
-    const newExperiences = patch.experiences.filter(patchExp => 
-      !existing.experiences.some(exp => exp.id === patchExp.id)
-    );
-    
-    // Check that we're not trying to delete all experiences
     if (patch.experiences.length === 0) {
       throw new Error("Cannot remove all experiences - at least one is required");
     }
     
-    // Validate new experiences have all required fields with valid values
-    for (const newExp of newExperiences) {
-      if (!newExp.title || newExp.title.trim() === '') {
-        throw new Error("New experiences must include a non-empty title");
-      }
-      if (!newExp.company || newExp.company.trim() === '') {
-        throw new Error("New experiences must include a non-empty company");
-      }
-      if (!newExp.dateRange || newExp.dateRange.trim() === '') {
-        throw new Error("New experiences must include a non-empty dateRange");
-      }
-      if (!newExp.bullets || !Array.isArray(newExp.bullets) || newExp.bullets.length === 0) {
-        throw new Error("New experiences must include at least one bullet point");
-      }
-      // Validate bullets are non-empty strings
-      for (const bullet of newExp.bullets) {
-        if (typeof bullet !== 'string' || bullet.trim() === '') {
-          throw new Error("Experience bullets must be non-empty strings");
-        }
-      }
-    }
+    const existingMap = new Map(existing.experiences.map(exp => [exp.id, exp]));
     
-    result.experiences = existing.experiences.map(exp => {
-      const patchExp = patchMap.get(exp.id);
-      if (!patchExp) {
-        // No update for this entry, keep as-is
-        return exp;
+    // Build final experiences from patch
+    result.experiences = patch.experiences.map(patchExp => {
+      // If no ID provided or empty, treat as new entry
+      const existingExp = patchExp.id ? existingMap.get(patchExp.id) : null;
+      
+      if (!existingExp) {
+        // New experience - validate all required fields and generate server-side ID
+        if (!patchExp.title || patchExp.title.trim() === '') {
+          throw new Error("New experiences must include a non-empty title");
+        }
+        if (!patchExp.company || patchExp.company.trim() === '') {
+          throw new Error("New experiences must include a non-empty company");
+        }
+        if (!patchExp.dateRange || patchExp.dateRange.trim() === '') {
+          throw new Error("New experiences must include a non-empty dateRange");
+        }
+        if (!patchExp.bullets || !Array.isArray(patchExp.bullets) || patchExp.bullets.length === 0) {
+          throw new Error("New experiences must include at least one bullet point");
+        }
+        // Validate bullets are non-empty strings
+        for (const bullet of patchExp.bullets) {
+          if (typeof bullet !== 'string' || bullet.trim() === '') {
+            throw new Error("Experience bullets must be non-empty strings");
+          }
+        }
+        // Generate server-side ID for new entry
+        return {
+          id: crypto.randomUUID(),
+          title: patchExp.title,
+          company: patchExp.company,
+          location: patchExp.location,
+          dateRange: patchExp.dateRange,
+          bullets: patchExp.bullets,
+        };
       }
-      // Merge update with existing, only updating fields that are valid
-      const merged: any = { ...exp };
+      
+      // Existing experience - merge updates
+      const merged: any = { ...existingExp };
       if (patchExp.title !== undefined && patchExp.title.trim() !== '') merged.title = patchExp.title;
       if (patchExp.company !== undefined && patchExp.company.trim() !== '') merged.company = patchExp.company;
       if (patchExp.location !== undefined) merged.location = patchExp.location;
       if (patchExp.dateRange !== undefined && patchExp.dateRange.trim() !== '') merged.dateRange = patchExp.dateRange;
       if (patchExp.bullets !== undefined && Array.isArray(patchExp.bullets)) {
-        // Validate all bullets are non-empty, require at least one
         const validBullets = patchExp.bullets.filter(b => b && b.trim() !== '');
         if (validBullets.length === 0) {
           throw new Error("Experience bullets cannot be empty - at least one bullet point is required");
@@ -116,48 +214,50 @@ function applyCvPatch(existing: CV, patch: PatchCV): Partial<InsertCV> {
         merged.bullets = validBullets;
       }
       return merged;
-    }).concat(newExperiences as any);
+    });
   }
   
-  // Education - merge by id, preserve untouched entries
-  // At least one education entry must remain after merge
+  // Education - treat patch array as complete desired set
+  // At least one education entry must remain
   if (patch.education) {
-    const patchMap = new Map(patch.education.map(edu => [edu.id, edu]));
-    const newEducation = patch.education.filter(patchEdu => 
-      !existing.education.some(edu => edu.id === patchEdu.id)
-    );
-    
-    // Check that we're not trying to delete all education
     if (patch.education.length === 0) {
       throw new Error("Cannot remove all education - at least one entry is required");
     }
     
-    // Validate new education entries have all required fields with valid values
-    for (const newEdu of newEducation) {
-      if (!newEdu.degree || newEdu.degree.trim() === '') {
-        throw new Error("New education entries must include a non-empty degree");
-      }
-      if (!newEdu.school || newEdu.school.trim() === '') {
-        throw new Error("New education entries must include a non-empty school");
-      }
-      if (!newEdu.years || newEdu.years.trim() === '') {
-        throw new Error("New education entries must include a non-empty years");
-      }
-    }
+    const existingMap = new Map(existing.education.map(edu => [edu.id, edu]));
     
-    result.education = existing.education.map(edu => {
-      const patchEdu = patchMap.get(edu.id);
-      if (!patchEdu) {
-        // No update for this entry, keep as-is
-        return edu;
+    // Build final education from patch
+    result.education = patch.education.map(patchEdu => {
+      // If no ID provided or empty, treat as new entry
+      const existingEdu = patchEdu.id ? existingMap.get(patchEdu.id) : null;
+      
+      if (!existingEdu) {
+        // New education - validate all required fields and generate server-side ID
+        if (!patchEdu.degree || patchEdu.degree.trim() === '') {
+          throw new Error("New education entries must include a non-empty degree");
+        }
+        if (!patchEdu.school || patchEdu.school.trim() === '') {
+          throw new Error("New education entries must include a non-empty school");
+        }
+        if (!patchEdu.years || patchEdu.years.trim() === '') {
+          throw new Error("New education entries must include a non-empty years");
+        }
+        // Generate server-side ID for new entry
+        return {
+          id: crypto.randomUUID(),
+          degree: patchEdu.degree,
+          school: patchEdu.school,
+          years: patchEdu.years,
+        };
       }
-      // Merge update with existing, only updating fields that are valid
-      const merged: any = { ...edu };
+      
+      // Existing education - merge updates
+      const merged: any = { ...existingEdu };
       if (patchEdu.degree !== undefined && patchEdu.degree.trim() !== '') merged.degree = patchEdu.degree;
       if (patchEdu.school !== undefined && patchEdu.school.trim() !== '') merged.school = patchEdu.school;
       if (patchEdu.years !== undefined && patchEdu.years.trim() !== '') merged.years = patchEdu.years;
       return merged;
-    }).concat(newEducation as any);
+    });
   }
   
   return result;
@@ -660,6 +760,54 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Error deleting CV:", error);
       res.status(500).json({ message: "Failed to delete CV" });
+    }
+  });
+
+  // Export CV as JSON
+  app.get("/api/cvs/:id/export/json", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const cv = await storage.getCV(req.params.id);
+      
+      if (!cv) {
+        return res.status(404).json({ message: "CV not found" });
+      }
+      
+      if (cv.userId !== userId) {
+        return res.status(403).json({ message: "Unauthorized" });
+      }
+
+      res.setHeader('Content-Type', 'application/json');
+      res.setHeader('Content-Disposition', `attachment; filename="${cv.name.replace(/[^a-z0-9]/gi, '_')}.json"`);
+      res.json(cv);
+    } catch (error) {
+      console.error("Error exporting CV as JSON:", error);
+      res.status(500).json({ message: "Failed to export CV" });
+    }
+  });
+
+  // Export CV as HTML
+  app.get("/api/cvs/:id/export/html", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const cv = await storage.getCV(req.params.id);
+      
+      if (!cv) {
+        return res.status(404).json({ message: "CV not found" });
+      }
+      
+      if (cv.userId !== userId) {
+        return res.status(403).json({ message: "Unauthorized" });
+      }
+
+      const html = generateCVHTML(cv);
+      
+      res.setHeader('Content-Type', 'text/html');
+      res.setHeader('Content-Disposition', `attachment; filename="${cv.name.replace(/[^a-z0-9]/gi, '_')}.html"`);
+      res.send(html);
+    } catch (error) {
+      console.error("Error exporting CV as HTML:", error);
+      res.status(500).json({ message: "Failed to export CV" });
     }
   });
 
