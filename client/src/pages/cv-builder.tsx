@@ -161,6 +161,8 @@ export default function CVBuilder() {
   });
 
   const onSubmit = (data: FormCV) => {
+    console.log("Form submitted with data:", data);
+    console.log("Form errors:", form.formState.errors);
     setIsSaving(true);
     saveMutation.mutate(data, {
       onSettled: () => {
