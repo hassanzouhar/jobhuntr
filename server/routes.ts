@@ -18,32 +18,80 @@ import { createCheckoutSession, handleSuccessfulPayment, constructWebhookEvent, 
 function applyCvPatch(existing: CV, patch: PatchCV): Partial<InsertCV> {
   const result: any = {};
   
-  // Simple scalar fields - direct replacement
-  if (patch.name !== undefined) result.name = patch.name;
+  // Simple scalar fields - only update if valid
+  if (patch.name !== undefined && patch.name.trim() !== '') result.name = patch.name;
   if (patch.profile !== undefined) result.profile = patch.profile;
-  if (patch.skills !== undefined) result.skills = patch.skills;
-  if (patch.certifications !== undefined) result.certifications = patch.certifications;
-  if (patch.languages !== undefined) result.languages = patch.languages;
   
-  // Contact info - merge with existing
+  // Array field rules:
+  // - skills: Required, must have at least one valid entry
+  // - certifications/languages: Optional, can be cleared
+  
+  if (patch.skills !== undefined) {
+    const filteredSkills = patch.skills.filter(s => s && s.trim() !== '');
+    if (filteredSkills.length === 0) {
+      throw new Error("Skills cannot be empty - at least one skill is required");
+    }
+    result.skills = filteredSkills;
+  }
+  
+  // Certifications and languages are optional and can be explicitly cleared
+  if (patch.certifications !== undefined) {
+    const filteredCerts = patch.certifications.filter(c => c && c.trim() !== '');
+    result.certifications = filteredCerts; // Can be empty array
+  }
+  if (patch.languages !== undefined) {
+    const filteredLangs = patch.languages.filter(l => l && l.trim() !== '');
+    result.languages = filteredLangs; // Can be empty array
+  }
+  
+  // Contact info - merge with existing, protect required fields
   if (patch.contactInfo) {
-    result.contactInfo = {
+    const merged = {
       ...existing.contactInfo,
       ...patch.contactInfo,
     };
+    // Ensure required fields are not removed or set to invalid values
+    if (!merged.fullName || merged.fullName.trim() === '') {
+      throw new Error("Contact fullName is required and cannot be empty");
+    }
+    if (!merged.email || merged.email.trim() === '') {
+      throw new Error("Contact email is required and cannot be empty");
+    }
+    result.contactInfo = merged;
   }
   
   // Experiences - merge by id, preserve untouched entries
+  // At least one experience must remain after merge
   if (patch.experiences) {
     const patchMap = new Map(patch.experiences.map(exp => [exp.id, exp]));
     const newExperiences = patch.experiences.filter(patchExp => 
       !existing.experiences.some(exp => exp.id === patchExp.id)
     );
     
-    // Validate new experiences have all required fields
+    // Check that we're not trying to delete all experiences
+    if (patch.experiences.length === 0) {
+      throw new Error("Cannot remove all experiences - at least one is required");
+    }
+    
+    // Validate new experiences have all required fields with valid values
     for (const newExp of newExperiences) {
-      if (!newExp.title || !newExp.company || !newExp.dateRange || !newExp.bullets) {
-        throw new Error("New experiences must include title, company, dateRange, and bullets");
+      if (!newExp.title || newExp.title.trim() === '') {
+        throw new Error("New experiences must include a non-empty title");
+      }
+      if (!newExp.company || newExp.company.trim() === '') {
+        throw new Error("New experiences must include a non-empty company");
+      }
+      if (!newExp.dateRange || newExp.dateRange.trim() === '') {
+        throw new Error("New experiences must include a non-empty dateRange");
+      }
+      if (!newExp.bullets || !Array.isArray(newExp.bullets) || newExp.bullets.length === 0) {
+        throw new Error("New experiences must include at least one bullet point");
+      }
+      // Validate bullets are non-empty strings
+      for (const bullet of newExp.bullets) {
+        if (typeof bullet !== 'string' || bullet.trim() === '') {
+          throw new Error("Experience bullets must be non-empty strings");
+        }
       }
     }
     
@@ -53,25 +101,47 @@ function applyCvPatch(existing: CV, patch: PatchCV): Partial<InsertCV> {
         // No update for this entry, keep as-is
         return exp;
       }
-      // Merge update with existing
-      return {
-        ...exp,
-        ...patchExp,
-      };
+      // Merge update with existing, only updating fields that are valid
+      const merged: any = { ...exp };
+      if (patchExp.title !== undefined && patchExp.title.trim() !== '') merged.title = patchExp.title;
+      if (patchExp.company !== undefined && patchExp.company.trim() !== '') merged.company = patchExp.company;
+      if (patchExp.location !== undefined) merged.location = patchExp.location;
+      if (patchExp.dateRange !== undefined && patchExp.dateRange.trim() !== '') merged.dateRange = patchExp.dateRange;
+      if (patchExp.bullets !== undefined && Array.isArray(patchExp.bullets)) {
+        // Validate all bullets are non-empty, require at least one
+        const validBullets = patchExp.bullets.filter(b => b && b.trim() !== '');
+        if (validBullets.length === 0) {
+          throw new Error("Experience bullets cannot be empty - at least one bullet point is required");
+        }
+        merged.bullets = validBullets;
+      }
+      return merged;
     }).concat(newExperiences as any);
   }
   
   // Education - merge by id, preserve untouched entries
+  // At least one education entry must remain after merge
   if (patch.education) {
     const patchMap = new Map(patch.education.map(edu => [edu.id, edu]));
     const newEducation = patch.education.filter(patchEdu => 
       !existing.education.some(edu => edu.id === patchEdu.id)
     );
     
-    // Validate new education entries have all required fields
+    // Check that we're not trying to delete all education
+    if (patch.education.length === 0) {
+      throw new Error("Cannot remove all education - at least one entry is required");
+    }
+    
+    // Validate new education entries have all required fields with valid values
     for (const newEdu of newEducation) {
-      if (!newEdu.degree || !newEdu.school || !newEdu.years) {
-        throw new Error("New education entries must include degree, school, and years");
+      if (!newEdu.degree || newEdu.degree.trim() === '') {
+        throw new Error("New education entries must include a non-empty degree");
+      }
+      if (!newEdu.school || newEdu.school.trim() === '') {
+        throw new Error("New education entries must include a non-empty school");
+      }
+      if (!newEdu.years || newEdu.years.trim() === '') {
+        throw new Error("New education entries must include a non-empty years");
       }
     }
     
@@ -81,11 +151,12 @@ function applyCvPatch(existing: CV, patch: PatchCV): Partial<InsertCV> {
         // No update for this entry, keep as-is
         return edu;
       }
-      // Merge update with existing
-      return {
-        ...edu,
-        ...patchEdu,
-      };
+      // Merge update with existing, only updating fields that are valid
+      const merged: any = { ...edu };
+      if (patchEdu.degree !== undefined && patchEdu.degree.trim() !== '') merged.degree = patchEdu.degree;
+      if (patchEdu.school !== undefined && patchEdu.school.trim() !== '') merged.school = patchEdu.school;
+      if (patchEdu.years !== undefined && patchEdu.years.trim() !== '') merged.years = patchEdu.years;
+      return merged;
     }).concat(newEducation as any);
   }
   
@@ -534,6 +605,28 @@ export async function registerRoutes(app: Express): Promise<Server> {
       } catch (mergeError: any) {
         // Merge validation errors (like missing required fields for new entries) are client errors
         return res.status(400).json({ message: mergeError.message });
+      }
+      
+      // Validate the complete merged CV against insert schema to ensure data integrity
+      // This prevents destructive updates like empty strings or cleared arrays
+      const finalCV = { ...cv, ...mergedUpdate };
+      try {
+        insertCvSchema.parse({
+          userId: finalCV.userId,
+          name: finalCV.name,
+          contactInfo: finalCV.contactInfo,
+          profile: finalCV.profile,
+          experiences: finalCV.experiences,
+          education: finalCV.education,
+          skills: finalCV.skills,
+          certifications: finalCV.certifications,
+          languages: finalCV.languages,
+        });
+      } catch (validationError: any) {
+        return res.status(400).json({ 
+          message: "Update would result in invalid CV data", 
+          errors: validationError.errors 
+        });
       }
       
       const updated = await storage.updateCV(req.params.id, mergedUpdate);

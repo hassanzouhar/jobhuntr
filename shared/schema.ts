@@ -206,30 +206,32 @@ export const cvs = pgTable("cvs", {
 });
 
 export const insertCvSchema = createInsertSchema(cvs, {
+  name: z.string().min(1, "CV name is required"),
   contactInfo: z.object({
-    fullName: z.string().min(1),
+    fullName: z.string().min(1, "Full name is required"),
     phone: z.string().optional(),
-    email: z.string().email(),
+    email: z.string().email("Valid email is required"),
     linkedin: z.string().optional(),
     location: z.string().optional(),
   }),
+  // Arrays can be empty, but when elements exist, they must be valid
   experiences: z.array(z.object({
     id: z.string(),
-    title: z.string(),
-    company: z.string(),
+    title: z.string().min(1, "Experience title cannot be empty"),
+    company: z.string().min(1, "Company name cannot be empty"),
     location: z.string().optional(),
-    dateRange: z.string(),
-    bullets: z.array(z.string()),
+    dateRange: z.string().min(1, "Date range cannot be empty"),
+    bullets: z.array(z.string().min(1, "Bullet point cannot be empty")).min(1, "Experience must have at least one bullet point"),
   })),
   education: z.array(z.object({
     id: z.string(),
-    degree: z.string(),
-    school: z.string(),
-    years: z.string(),
+    degree: z.string().min(1, "Degree cannot be empty"),
+    school: z.string().min(1, "School name cannot be empty"),
+    years: z.string().min(1, "Years cannot be empty"),
   })),
-  skills: z.array(z.string()),
-  certifications: z.array(z.string()).optional(),
-  languages: z.array(z.string()).optional(),
+  skills: z.array(z.string().min(1, "Skill cannot be empty")),
+  certifications: z.array(z.string().min(1, "Certification cannot be empty")).optional(),
+  languages: z.array(z.string().min(1, "Language cannot be empty")).optional(),
 }).omit({
   id: true,
   createdAt: true,

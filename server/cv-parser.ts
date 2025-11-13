@@ -144,7 +144,7 @@ export function mapParsedCVToInsertSchema(parsed: ParsedCV): {
       company: exp.company,
       location: exp.location,
       dateRange: createDateRange(exp.startDate, exp.endDate, exp.current),
-      bullets: exp.achievements || [exp.description],
+      bullets: (exp.achievements || [exp.description]).filter(b => b && b.trim() !== ''),
     })),
     education: parsed.education.map(edu => ({
       id: generateId(),
