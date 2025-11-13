@@ -819,6 +819,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Get all analyses for a CV
+  app.get("/api/cvs/:id/analyses", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const cvId = req.params.id;
+      
+      // First verify CV ownership
+      const cv = await storage.getCV(cvId, userId);
+      if (!cv) {
+        return res.status(404).json({ message: "CV not found" });
+      }
+      
+      // Get all analyses for this CV
+      const analyses = await storage.getCVAnalyses(cvId, userId);
+      res.json(analyses);
+    } catch (error) {
+      console.error("Error fetching CV analyses:", error);
+      res.status(500).json({ message: "Failed to fetch CV analyses" });
+    }
+  });
+
   // Update CV
   app.patch("/api/cvs/:id", isAuthenticated, async (req: any, res) => {
     try {
