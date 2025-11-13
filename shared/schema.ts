@@ -337,6 +337,58 @@ export const insertCvSchema = createInsertSchema(cvs, {
 export type CV = typeof cvs.$inferSelect;
 export type InsertCV = z.infer<typeof insertCvSchema>;
 
+// CV Section Analyses table - stores incremental analysis results per CV section
+export const cvSectionAnalyses = pgTable("cv_section_analyses", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  cvId: varchar("cv_id").notNull().references(() => cvs.id, { onDelete: "cascade" }),
+  sectionType: varchar("section_type").notNull(), // 'summary', 'experience', 'education', 'skills', 'other'
+  sectionIndex: integer("section_index"), // null for non-indexed sections like summary, integer for experience[0], experience[1], etc.
+  contentHash: varchar("content_hash").notNull(), // SHA-256 hash of normalized section content
+  analysisResult: jsonb("analysis_result").$type<{
+    score: number; // 0-5 score for this section
+    rationale: string; // AI explanation of the score
+    prioritizedIssues: string[]; // Top issues to address
+    improvementDraft: string; // Suggested improved version of the section
+    alignmentFlag: boolean; // Whether changes improve alignment with goals
+    metadata?: {
+      tokensUsed?: number;
+      aiModel?: string;
+      previousSuggestion?: string;
+    };
+  }>().notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => ({
+  // Unique constraint: one analysis per section (identified by cvId, type, index)
+  uniqueSectionIdx: index("cv_section_analyses_unique_idx").on(table.cvId, table.sectionType, table.sectionIndex),
+  cvIdIdx: index("cv_section_analyses_cv_id_idx").on(table.cvId),
+}));
+
+export const insertCvSectionAnalysisSchema = createInsertSchema(cvSectionAnalyses, {
+  sectionType: z.enum(['summary', 'experience', 'education', 'skills', 'other']),
+  sectionIndex: z.number().int().nullable().optional(),
+  contentHash: z.string().min(1),
+  analysisResult: z.object({
+    score: z.number().min(0).max(5),
+    rationale: z.string(),
+    prioritizedIssues: z.array(z.string()),
+    improvementDraft: z.string(),
+    alignmentFlag: z.boolean(),
+    metadata: z.object({
+      tokensUsed: z.number().optional(),
+      aiModel: z.string().optional(),
+      previousSuggestion: z.string().optional(),
+    }).optional(),
+  }),
+}).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export type CVSectionAnalysis = typeof cvSectionAnalyses.$inferSelect;
+export type InsertCVSectionAnalysis = z.infer<typeof insertCvSectionAnalysisSchema>;
+
 // Patch schema for CV updates - allows partial updates while maintaining data integrity
 export const patchCvSchema = z.object({
   name: z.string().min(1).optional(),
