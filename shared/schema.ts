@@ -239,6 +239,42 @@ export const insertCvSchema = createInsertSchema(cvs, {
 export type CV = typeof cvs.$inferSelect;
 export type InsertCV = z.infer<typeof insertCvSchema>;
 
+// Patch schema for CV updates - allows partial updates while maintaining data integrity
+export const patchCvSchema = z.object({
+  name: z.string().min(1).optional(),
+  contactInfo: z.object({
+    fullName: z.string().min(1).optional(),
+    phone: z.string().optional(),
+    email: z.string().email().optional(),
+    linkedin: z.string().optional(),
+    location: z.string().optional(),
+  }).optional(),
+  profile: z.string().optional(),
+  // For arrays, require id for existing items
+  // When adding new items, all fields must be provided (validated at runtime)
+  experiences: z.array(z.object({
+    id: z.string(),
+    title: z.string(),
+    company: z.string(),
+    location: z.string().optional(),
+    dateRange: z.string(),
+    bullets: z.array(z.string()),
+  }).partial().required({ id: true })).optional(),
+  education: z.array(z.object({
+    id: z.string(),
+    degree: z.string(),
+    school: z.string(),
+    years: z.string(),
+  }).partial().required({ id: true })).optional(),
+  skills: z.array(z.string()).optional(),
+  certifications: z.array(z.string()).optional(),
+  languages: z.array(z.string()).optional(),
+}).refine(data => Object.keys(data).length > 0, {
+  message: "At least one field must be provided for update"
+});
+
+export type PatchCV = z.infer<typeof patchCvSchema>;
+
 // Job descriptions table
 export const jobDescriptions = pgTable("job_descriptions", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),

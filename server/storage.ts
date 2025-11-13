@@ -1,10 +1,13 @@
 import {
   users,
   analyses,
+  cvs,
   type User,
   type UpsertUser,
   type Analysis,
   type InsertAnalysis,
+  type CV,
+  type InsertCV,
 } from "@shared/schema";
 import { db } from "./db";
 import { eq, desc, and } from "drizzle-orm";
@@ -19,6 +22,13 @@ export interface IStorage {
   getAnalysesByUser(userId: string): Promise<Analysis[]>;
   getAnalysisById(id: string): Promise<Analysis | undefined>;
   deleteAnalysis(id: string, userId: string): Promise<void>;
+  
+  // CV operations
+  createCV(cv: InsertCV): Promise<CV>;
+  getCVsByUser(userId: string): Promise<CV[]>;
+  getCV(id: string): Promise<CV | undefined>;
+  updateCV(id: string, updates: Partial<InsertCV>): Promise<CV>;
+  deleteCV(id: string): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -73,6 +83,49 @@ export class DatabaseStorage implements IStorage {
     await db
       .delete(analyses)
       .where(and(eq(analyses.id, id), eq(analyses.userId, userId)));
+  }
+
+  // CV operations
+  async createCV(cvData: InsertCV): Promise<CV> {
+    const [cv] = await db
+      .insert(cvs)
+      .values(cvData)
+      .returning();
+    return cv;
+  }
+
+  async getCVsByUser(userId: string): Promise<CV[]> {
+    return await db
+      .select()
+      .from(cvs)
+      .where(eq(cvs.userId, userId))
+      .orderBy(desc(cvs.updatedAt));
+  }
+
+  async getCV(id: string): Promise<CV | undefined> {
+    const [cv] = await db
+      .select()
+      .from(cvs)
+      .where(eq(cvs.id, id));
+    return cv;
+  }
+
+  async updateCV(id: string, updates: Partial<InsertCV>): Promise<CV> {
+    const [cv] = await db
+      .update(cvs)
+      .set({
+        ...updates,
+        updatedAt: new Date(),
+      })
+      .where(eq(cvs.id, id))
+      .returning();
+    return cv;
+  }
+
+  async deleteCV(id: string): Promise<void> {
+    await db
+      .delete(cvs)
+      .where(eq(cvs.id, id));
   }
 }
 

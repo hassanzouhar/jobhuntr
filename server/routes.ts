@@ -1,18 +1,96 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
 import multer from "multer";
-import { extractTextFromFile } from "./cv-parser";
+import { extractTextFromFile, parseCVToStructuredData, mapParsedCVToInsertSchema } from "./cv-parser";
 import {
   analyzeATSCompatibility,
   analyzeJobMatch,
   extractKeywords,
   generateGeneralSuggestions,
 } from "./gemini";
-import { cvAnalysisRequestSchema } from "@shared/schema";
+import { cvAnalysisRequestSchema, insertCvSchema, patchCvSchema, type InsertCV, type CV, type PatchCV } from "@shared/schema";
 import { setupAuth, isAuthenticated } from "./replitAuth";
 import { storage } from "./storage";
 import { creditsService } from "./credits";
 import { createCheckoutSession, handleSuccessfulPayment, constructWebhookEvent, CREDIT_PACKAGES, type PackageType } from "./stripe";
+
+// Helper function to merge CV patches with existing CV data
+function applyCvPatch(existing: CV, patch: PatchCV): Partial<InsertCV> {
+  const result: any = {};
+  
+  // Simple scalar fields - direct replacement
+  if (patch.name !== undefined) result.name = patch.name;
+  if (patch.profile !== undefined) result.profile = patch.profile;
+  if (patch.skills !== undefined) result.skills = patch.skills;
+  if (patch.certifications !== undefined) result.certifications = patch.certifications;
+  if (patch.languages !== undefined) result.languages = patch.languages;
+  
+  // Contact info - merge with existing
+  if (patch.contactInfo) {
+    result.contactInfo = {
+      ...existing.contactInfo,
+      ...patch.contactInfo,
+    };
+  }
+  
+  // Experiences - merge by id, preserve untouched entries
+  if (patch.experiences) {
+    const patchMap = new Map(patch.experiences.map(exp => [exp.id, exp]));
+    const newExperiences = patch.experiences.filter(patchExp => 
+      !existing.experiences.some(exp => exp.id === patchExp.id)
+    );
+    
+    // Validate new experiences have all required fields
+    for (const newExp of newExperiences) {
+      if (!newExp.title || !newExp.company || !newExp.dateRange || !newExp.bullets) {
+        throw new Error("New experiences must include title, company, dateRange, and bullets");
+      }
+    }
+    
+    result.experiences = existing.experiences.map(exp => {
+      const patchExp = patchMap.get(exp.id);
+      if (!patchExp) {
+        // No update for this entry, keep as-is
+        return exp;
+      }
+      // Merge update with existing
+      return {
+        ...exp,
+        ...patchExp,
+      };
+    }).concat(newExperiences as any);
+  }
+  
+  // Education - merge by id, preserve untouched entries
+  if (patch.education) {
+    const patchMap = new Map(patch.education.map(edu => [edu.id, edu]));
+    const newEducation = patch.education.filter(patchEdu => 
+      !existing.education.some(edu => edu.id === patchEdu.id)
+    );
+    
+    // Validate new education entries have all required fields
+    for (const newEdu of newEducation) {
+      if (!newEdu.degree || !newEdu.school || !newEdu.years) {
+        throw new Error("New education entries must include degree, school, and years");
+      }
+    }
+    
+    result.education = existing.education.map(edu => {
+      const patchEdu = patchMap.get(edu.id);
+      if (!patchEdu) {
+        // No update for this entry, keep as-is
+        return edu;
+      }
+      // Merge update with existing
+      return {
+        ...edu,
+        ...patchEdu,
+      };
+    }).concat(newEducation as any);
+  }
+  
+  return result;
+}
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -344,6 +422,152 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Get available credit packages
   app.get("/api/credits/packages", async (req, res) => {
     res.json(CREDIT_PACKAGES);
+  });
+
+  // CV CRUD Routes (Protected)
+  
+  // Create or parse CV from file/text
+  app.post("/api/cvs", isAuthenticated, upload.single("file"), async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      
+      let cvData;
+      
+      if (req.file) {
+        // Parse from uploaded file
+        const cvText = await extractTextFromFile(req.file.buffer, req.file.mimetype);
+        const parsed = await parseCVToStructuredData(cvText);
+        try {
+          cvData = mapParsedCVToInsertSchema(parsed);
+        } catch (mapError: any) {
+          // Mapping errors (like missing email) are client errors
+          return res.status(400).json({ message: mapError.message || "Invalid CV data" });
+        }
+      } else if (req.body.cvText) {
+        // Parse from provided text
+        const parsed = await parseCVToStructuredData(req.body.cvText);
+        try {
+          cvData = mapParsedCVToInsertSchema(parsed);
+        } catch (mapError: any) {
+          return res.status(400).json({ message: mapError.message || "Invalid CV data" });
+        }
+      } else if (req.body.cvData) {
+        // Direct structured data provided (already in correct format)
+        cvData = req.body.cvData;
+      } else {
+        return res.status(400).json({ message: "No CV data provided" });
+      }
+
+      // Validate and insert
+      const validated = insertCvSchema.parse({
+        userId,
+        name: req.body.name || cvData.name || "Untitled CV",
+        ...cvData,
+      });
+
+      const cv = await storage.createCV(validated);
+      res.json(cv);
+    } catch (error: any) {
+      console.error("Error creating CV:", error);
+      // Zod validation errors are client errors
+      if (error.name === "ZodError") {
+        return res.status(400).json({ message: "Invalid CV data", errors: error.errors });
+      }
+      res.status(500).json({ message: error.message || "Failed to create CV" });
+    }
+  });
+
+  // List all CVs for user
+  app.get("/api/cvs", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const cvs = await storage.getCVsByUser(userId);
+      res.json(cvs);
+    } catch (error) {
+      console.error("Error fetching CVs:", error);
+      res.status(500).json({ message: "Failed to fetch CVs" });
+    }
+  });
+
+  // Get single CV
+  app.get("/api/cvs/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const cv = await storage.getCV(req.params.id);
+      
+      if (!cv) {
+        return res.status(404).json({ message: "CV not found" });
+      }
+      
+      if (cv.userId !== userId) {
+        return res.status(403).json({ message: "Unauthorized" });
+      }
+      
+      res.json(cv);
+    } catch (error) {
+      console.error("Error fetching CV:", error);
+      res.status(500).json({ message: "Failed to fetch CV" });
+    }
+  });
+
+  // Update CV
+  app.patch("/api/cvs/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const cv = await storage.getCV(req.params.id);
+      
+      if (!cv) {
+        return res.status(404).json({ message: "CV not found" });
+      }
+      
+      if (cv.userId !== userId) {
+        return res.status(403).json({ message: "Unauthorized" });
+      }
+
+      // Validate patch with dedicated schema
+      const patch = patchCvSchema.parse(req.body);
+      
+      // Merge patch with existing CV data (throws on validation errors)
+      let mergedUpdate;
+      try {
+        mergedUpdate = applyCvPatch(cv, patch);
+      } catch (mergeError: any) {
+        // Merge validation errors (like missing required fields for new entries) are client errors
+        return res.status(400).json({ message: mergeError.message });
+      }
+      
+      const updated = await storage.updateCV(req.params.id, mergedUpdate);
+      res.json(updated);
+    } catch (error: any) {
+      console.error("Error updating CV:", error);
+      // Zod validation errors are client errors
+      if (error.name === "ZodError") {
+        return res.status(400).json({ message: "Invalid update data", errors: error.errors });
+      }
+      res.status(500).json({ message: error.message || "Failed to update CV" });
+    }
+  });
+
+  // Delete CV
+  app.delete("/api/cvs/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const cv = await storage.getCV(req.params.id);
+      
+      if (!cv) {
+        return res.status(404).json({ message: "CV not found" });
+      }
+      
+      if (cv.userId !== userId) {
+        return res.status(403).json({ message: "Unauthorized" });
+      }
+
+      await storage.deleteCV(req.params.id);
+      res.json({ success: true });
+    } catch (error) {
+      console.error("Error deleting CV:", error);
+      res.status(500).json({ message: "Failed to delete CV" });
+    }
   });
 
   const httpServer = createServer(app);
