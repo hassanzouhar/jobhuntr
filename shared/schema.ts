@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, varchar, timestamp, jsonb, index, integer, real } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, timestamp, jsonb, index, integer, real, boolean } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -27,6 +27,61 @@ export const users = pgTable("users", {
 
 export type UpsertUser = typeof users.$inferInsert;
 export type User = typeof users.$inferSelect;
+
+// User usage tracking table (billing)
+export const userUsage = pgTable("user_usage", {
+  userId: varchar("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  freeAnalysesUsed: integer("free_analyses_used").notNull().default(0),
+  creditsBalance: integer("credits_balance").notNull().default(0),
+  lastResetAt: timestamp("last_reset_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export type UserUsage = typeof userUsage.$inferSelect;
+export type InsertUserUsage = typeof userUsage.$inferInsert;
+
+// Stripe customers table (billing)
+export const stripeCustomers = pgTable("stripe_customers", {
+  userId: varchar("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  stripeCustomerId: varchar("stripe_customer_id").notNull().unique(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export type StripeCustomer = typeof stripeCustomers.$inferSelect;
+export type InsertStripeCustomer = typeof stripeCustomers.$inferInsert;
+
+// Payment transactions table (billing)
+export const paymentTransactions = pgTable("payment_transactions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  stripePaymentIntentId: varchar("stripe_payment_intent_id").unique(),
+  stripeCheckoutSessionId: varchar("stripe_checkout_session_id").unique(),
+  amount: integer("amount").notNull(),
+  currency: varchar("currency").notNull().default("usd"),
+  status: varchar("status").notNull(),
+  creditsGranted: integer("credits_granted").notNull(),
+  metadata: jsonb("metadata"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export type PaymentTransaction = typeof paymentTransactions.$inferSelect;
+export type InsertPaymentTransaction = typeof paymentTransactions.$inferInsert;
+
+// Credit ledger table (audit trail for billing)
+export const creditLedger = pgTable("credit_ledger", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  delta: integer("delta").notNull(),
+  reason: varchar("reason").notNull(),
+  sourcePaymentId: varchar("source_payment_id").references(() => paymentTransactions.id),
+  sourceAnalysisId: varchar("source_analysis_id"),
+  metadata: jsonb("metadata"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export type CreditLedgerEntry = typeof creditLedger.$inferSelect;
+export type InsertCreditLedgerEntry = typeof creditLedger.$inferInsert;
 
 // Analysis storage table
 export const analyses = pgTable("analyses", {
@@ -115,3 +170,195 @@ export const cvAnalysisResponseSchema = z.object({
 });
 
 export type CVAnalysisResponse = z.infer<typeof cvAnalysisResponseSchema>;
+
+// CV Builder tables
+export const cvs = pgTable("cvs", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  name: varchar("name").notNull(),
+  contactInfo: jsonb("contact_info").$type<{
+    fullName: string;
+    phone?: string;
+    email: string;
+    linkedin?: string;
+    location?: string;
+  }>().notNull(),
+  profile: text("profile"),
+  experiences: jsonb("experiences").$type<Array<{
+    id: string;
+    title: string;
+    company: string;
+    location?: string;
+    dateRange: string;
+    bullets: string[];
+  }>>().notNull(),
+  education: jsonb("education").$type<Array<{
+    id: string;
+    degree: string;
+    school: string;
+    years: string;
+  }>>().notNull(),
+  skills: jsonb("skills").$type<Array<string>>().notNull(),
+  certifications: jsonb("certifications").$type<Array<string>>(),
+  languages: jsonb("languages").$type<Array<string>>(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const insertCvSchema = createInsertSchema(cvs, {
+  contactInfo: z.object({
+    fullName: z.string().min(1),
+    phone: z.string().optional(),
+    email: z.string().email(),
+    linkedin: z.string().optional(),
+    location: z.string().optional(),
+  }),
+  experiences: z.array(z.object({
+    id: z.string(),
+    title: z.string(),
+    company: z.string(),
+    location: z.string().optional(),
+    dateRange: z.string(),
+    bullets: z.array(z.string()),
+  })),
+  education: z.array(z.object({
+    id: z.string(),
+    degree: z.string(),
+    school: z.string(),
+    years: z.string(),
+  })),
+  skills: z.array(z.string()),
+  certifications: z.array(z.string()).optional(),
+  languages: z.array(z.string()).optional(),
+}).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export type CV = typeof cvs.$inferSelect;
+export type InsertCV = z.infer<typeof insertCvSchema>;
+
+// Job descriptions table
+export const jobDescriptions = pgTable("job_descriptions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  title: varchar("title").notNull(),
+  status: varchar("status"),
+  source: varchar("source"),
+  reference: varchar("reference"),
+  medium: varchar("medium"),
+  published: timestamp("published"),
+  updated: timestamp("updated"),
+  expires: timestamp("expires"),
+  applicationData: jsonb("application_data").$type<{
+    applicationDueDate?: string;
+    applicationDueLabel?: string;
+    hasSuperraskSoknad?: boolean;
+    applicationEmail?: string;
+    applicationUrl?: string;
+  }>(),
+  adDetails: jsonb("ad_details").$type<{
+    adTextFormat?: string;
+    engagementType?: string;
+    jobArrangement?: string;
+    jobTitle?: string;
+    positionCount?: number;
+    remoteOptions?: string;
+    startDate?: string;
+    startDateLabel?: string;
+    extent?: string;
+    workDays?: string;
+    workHours?: string;
+    jobPercentage?: string;
+    workLanguages?: string[];
+  }>(),
+  employer: jsonb("employer").$type<{
+    orgnr?: string;
+    name?: string;
+    sector?: string;
+    homepage?: string;
+    linkedinPage?: string;
+    twitterAddress?: string;
+    facebookPage?: string;
+    descriptionHtml?: string;
+  }>(),
+  contacts: jsonb("contacts").$type<Array<{
+    name?: string;
+    email?: string;
+    phone?: string;
+    role?: string;
+    title?: string;
+  }>>(),
+  locations: jsonb("locations").$type<Array<{
+    address?: string;
+    postalCode?: string;
+    county?: string;
+    municipal?: string;
+    city?: string;
+    country?: string;
+  }>>(),
+  adTextHtml: text("ad_text_html"),
+  jobPostingText: text("job_posting_text"),
+  aboutCompany: text("about_company"),
+  sourceUrl: varchar("source_url"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const insertJobDescriptionSchema = createInsertSchema(jobDescriptions, {
+  applicationData: z.object({
+    applicationDueDate: z.string().optional(),
+    applicationDueLabel: z.string().optional(),
+    hasSuperraskSoknad: z.boolean().optional(),
+    applicationEmail: z.string().optional(),
+    applicationUrl: z.string().optional(),
+  }).optional(),
+  adDetails: z.object({
+    adTextFormat: z.string().optional(),
+    engagementType: z.string().optional(),
+    jobArrangement: z.string().optional(),
+    jobTitle: z.string().optional(),
+    positionCount: z.number().optional(),
+    remoteOptions: z.string().optional(),
+    startDate: z.string().optional(),
+    startDateLabel: z.string().optional(),
+    extent: z.string().optional(),
+    workDays: z.string().optional(),
+    workHours: z.string().optional(),
+    jobPercentage: z.string().optional(),
+    workLanguages: z.array(z.string()).optional(),
+  }).optional(),
+  employer: z.object({
+    orgnr: z.string().optional(),
+    name: z.string().optional(),
+    sector: z.string().optional(),
+    homepage: z.string().optional(),
+    linkedinPage: z.string().optional(),
+    twitterAddress: z.string().optional(),
+    facebookPage: z.string().optional(),
+    descriptionHtml: z.string().optional(),
+  }).optional(),
+  contacts: z.array(z.object({
+    name: z.string().optional(),
+    email: z.string().optional(),
+    phone: z.string().optional(),
+    role: z.string().optional(),
+    title: z.string().optional(),
+  })).optional(),
+  locations: z.array(z.object({
+    address: z.string().optional(),
+    postalCode: z.string().optional(),
+    county: z.string().optional(),
+    municipal: z.string().optional(),
+    city: z.string().optional(),
+    country: z.string().optional(),
+  })).optional(),
+}).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export type JobDescription = typeof jobDescriptions.$inferSelect;
+export type InsertJobDescription = z.infer<typeof insertJobDescriptionSchema>;
