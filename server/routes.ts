@@ -7,6 +7,12 @@ import {
   analyzeJobMatch,
   extractKeywords,
   generateGeneralSuggestions,
+  analyzeCVDimensions,
+  analyzeBulletPoints,
+  analyzeJobMatchDetailed,
+  type DimensionalScores,
+  type BulletPointAnalysis,
+  type JobMatchDetails,
 } from "./gemini";
 import { cvAnalysisRequestSchema, insertCvSchema, patchCvSchema, type InsertCV, type CV, type PatchCV } from "@shared/schema";
 import { setupAuth, isAuthenticated } from "./replitAuth";
@@ -456,9 +462,47 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const jobPostingText = req.body.jobPostingText || "";
+      const hasJobPosting = jobPostingText.trim().length > 0;
 
-      // Perform ATS analysis
-      const atsAnalysis = await analyzeATSCompatibility(cvText);
+      // Run core analyses in parallel for better performance
+      // Each wrapped in try/catch for graceful degradation
+      const [
+        atsAnalysis,
+        keywordAnalysis,
+        dimensionalScores,
+        bulletPointAnalysis
+      ] = await Promise.all([
+        // Core ATS analysis (required)
+        analyzeATSCompatibility(cvText).catch(err => {
+          console.error("ATS analysis failed:", err);
+          // Return minimal fallback
+          return {
+            score: 50,
+            strengths: ["Unable to perform full ATS analysis"],
+            weaknesses: ["Analysis partially failed - please try again"],
+            hasSections: { contact: false, summary: false, experience: false, education: false, skills: false },
+            formatIssues: []
+          };
+        }),
+        
+        // Keyword extraction
+        extractKeywords(cvText, jobPostingText || undefined).catch(err => {
+          console.error("Keyword extraction failed:", err);
+          return { keywords: [] };
+        }),
+        
+        // Enhanced dimensional scoring (default on)
+        analyzeCVDimensions(cvText).catch(err => {
+          console.error("Dimensional analysis failed:", err);
+          return null;
+        }),
+        
+        // Enhanced bullet point analysis (default on)
+        analyzeBulletPoints(cvText).catch(err => {
+          console.error("Bullet point analysis failed:", err);
+          return null;
+        })
+      ]);
 
       // Calculate weighted ATS score
       const sectionScore = Object.values(atsAnalysis.hasSections).filter(Boolean).length / 5 * 100;
@@ -470,24 +514,47 @@ export async function registerRoutes(app: Express): Promise<Server> {
         (atsAnalysis.score * 0.55) // AI score gets the remaining weight
       );
 
-      // Perform job match analysis if job posting provided
+      // Job-specific analyses (conditional on job posting)
       let matchScore: number | null = null;
       let allSuggestions: Array<{ id: string; label: string; prompt: string }> = [];
+      let jobMatchDetails: JobMatchDetails | null = null;
 
-      if (jobPostingText.trim().length > 0) {
-        const jobMatchAnalysis = await analyzeJobMatch(cvText, jobPostingText);
-        matchScore = jobMatchAnalysis.matchScore;
-        allSuggestions = jobMatchAnalysis.suggestions;
+      if (hasJobPosting) {
+        // Run job match analyses in parallel
+        const [jobMatchAnalysis, detailedJobMatch] = await Promise.all([
+          analyzeJobMatch(cvText, jobPostingText).catch(err => {
+            console.error("Job match analysis failed:", err);
+            return null;
+          }),
+          analyzeJobMatchDetailed(cvText, jobPostingText).catch(err => {
+            console.error("Detailed job match analysis failed:", err);
+            return null;
+          })
+        ]);
+
+        if (jobMatchAnalysis) {
+          matchScore = jobMatchAnalysis.matchScore;
+          allSuggestions = jobMatchAnalysis.suggestions;
+        } else {
+          // Fall back to general suggestions if job match fails
+          const generalSuggestions = await generateGeneralSuggestions(cvText).catch(err => {
+            console.error("General suggestions failed:", err);
+            return [];
+          });
+          allSuggestions = generalSuggestions;
+        }
+        
+        jobMatchDetails = detailedJobMatch;
       } else {
         // Generate general suggestions if no job posting
-        const generalSuggestions = await generateGeneralSuggestions(cvText);
+        const generalSuggestions = await generateGeneralSuggestions(cvText).catch(err => {
+          console.error("General suggestions failed:", err);
+          return [];
+        });
         allSuggestions = generalSuggestions;
       }
 
-      // Extract keywords
-      const keywordAnalysis = await extractKeywords(cvText, jobPostingText || undefined);
-
-      // Build response
+      // Build response with enhanced analysis data
       const response = {
         atsScore: finalATSScore,
         matchScore,
@@ -499,6 +566,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
           hasSections: atsAnalysis.hasSections,
           formatIssues: atsAnalysis.formatIssues,
         },
+        // Enhanced multi-dimensional analysis
+        dimensionalScores: dimensionalScores || undefined,
+        bulletPointAnalysis: bulletPointAnalysis || undefined,
+        jobMatchDetails: jobMatchDetails || undefined,
       };
 
       // Save to history and consume credit/free analysis
@@ -518,6 +589,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
             suggestions: allSuggestions,
             keywords: keywordAnalysis.keywords,
             rawParse: response.rawParse,
+            // Store enhanced analysis data
+            dimensionalScores: dimensionalScores || undefined,
+            bulletPointAnalysis: bulletPointAnalysis || undefined,
+            jobMatchDetails: jobMatchDetails || undefined,
           });
           analysisId = savedAnalysis.id;
 

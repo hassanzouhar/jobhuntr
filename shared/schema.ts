@@ -99,6 +99,37 @@ export const analyses = pgTable("analyses", {
   suggestions: jsonb("suggestions").$type<Array<{ id: string; label: string; prompt: string }>>().notNull(),
   keywords: jsonb("keywords").$type<Array<{ term: string; count: number; relevance: number }>>().notNull(),
   rawParse: jsonb("raw_parse"),
+  // Enhanced multi-dimensional analysis fields
+  dimensionalScores: jsonb("dimensional_scores").$type<{
+    actionVerbs: { score: number; comment: string };
+    methodology: { score: number; comment: string };
+    accomplishments: { score: number; comment: string };
+    quantification: { score: number; comment: string };
+    verbDiversity: { score: number; comment: string };
+    spellingGrammar: { score: number; comment: string };
+    bulletLength: { score: number; comment: string };
+    buzzwords: { score: number; comment: string };
+    pronouns: { score: number; comment: string };
+    sectionCompleteness: { score: number; comment: string };
+  }>(),
+  bulletPointAnalysis: jsonb("bullet_point_analysis").$type<Array<{
+    experienceTitle: string;
+    bullets: Array<{
+      original: string;
+      problems: string[];
+      improved: string;
+    }>;
+  }>>(),
+  jobMatchDetails: jsonb("job_match_details").$type<{
+    requiredSkills: string[];
+    matchingSkills: string[];
+    missingSkills: string[];
+    tailoringTips: Array<{
+      section: string;
+      suggestion: string;
+      example?: string;
+    }>;
+  }>(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => ({
   cvIdIdx: index("analyses_cv_id_idx").on(table.cvId),
@@ -117,6 +148,36 @@ export const insertAnalysisSchema = createInsertSchema(analyses, {
     count: z.number(),
     relevance: z.number(),
   })),
+  dimensionalScores: z.object({
+    actionVerbs: z.object({ score: z.number(), comment: z.string() }),
+    methodology: z.object({ score: z.number(), comment: z.string() }),
+    accomplishments: z.object({ score: z.number(), comment: z.string() }),
+    quantification: z.object({ score: z.number(), comment: z.string() }),
+    verbDiversity: z.object({ score: z.number(), comment: z.string() }),
+    spellingGrammar: z.object({ score: z.number(), comment: z.string() }),
+    bulletLength: z.object({ score: z.number(), comment: z.string() }),
+    buzzwords: z.object({ score: z.number(), comment: z.string() }),
+    pronouns: z.object({ score: z.number(), comment: z.string() }),
+    sectionCompleteness: z.object({ score: z.number(), comment: z.string() }),
+  }).optional(),
+  bulletPointAnalysis: z.array(z.object({
+    experienceTitle: z.string(),
+    bullets: z.array(z.object({
+      original: z.string(),
+      problems: z.array(z.string()),
+      improved: z.string(),
+    })),
+  })).optional(),
+  jobMatchDetails: z.object({
+    requiredSkills: z.array(z.string()),
+    matchingSkills: z.array(z.string()),
+    missingSkills: z.array(z.string()),
+    tailoringTips: z.array(z.object({
+      section: z.string(),
+      suggestion: z.string(),
+      example: z.string().optional(),
+    })),
+  }).optional(),
 }).omit({
   id: true,
   createdAt: true,
@@ -169,6 +230,36 @@ export const cvAnalysisResponseSchema = z.object({
       skills: z.boolean(),
     }),
     formatIssues: z.array(z.string()),
+  }).optional(),
+  dimensionalScores: z.object({
+    actionVerbs: z.object({ score: z.number(), comment: z.string() }),
+    methodology: z.object({ score: z.number(), comment: z.string() }),
+    accomplishments: z.object({ score: z.number(), comment: z.string() }),
+    quantification: z.object({ score: z.number(), comment: z.string() }),
+    verbDiversity: z.object({ score: z.number(), comment: z.string() }),
+    spellingGrammar: z.object({ score: z.number(), comment: z.string() }),
+    bulletLength: z.object({ score: z.number(), comment: z.string() }),
+    buzzwords: z.object({ score: z.number(), comment: z.string() }),
+    pronouns: z.object({ score: z.number(), comment: z.string() }),
+    sectionCompleteness: z.object({ score: z.number(), comment: z.string() }),
+  }).optional(),
+  bulletPointAnalysis: z.array(z.object({
+    experienceTitle: z.string(),
+    bullets: z.array(z.object({
+      original: z.string(),
+      problems: z.array(z.string()),
+      improved: z.string(),
+    })),
+  })).optional(),
+  jobMatchDetails: z.object({
+    requiredSkills: z.array(z.string()),
+    matchingSkills: z.array(z.string()),
+    missingSkills: z.array(z.string()),
+    tailoringTips: z.array(z.object({
+      section: z.string(),
+      suggestion: z.string(),
+      example: z.string().optional(),
+    })),
   }).optional(),
 });
 

@@ -376,3 +376,211 @@ Respond with JSON in this exact format:
     }
   });
 }
+
+// Enhanced Multi-Dimensional Analysis
+export interface DimensionalScores {
+  actionVerbs: { score: number; comment: string };
+  methodology: { score: number; comment: string };
+  accomplishments: { score: number; comment: string };
+  quantification: { score: number; comment: string };
+  verbDiversity: { score: number; comment: string };
+  spellingGrammar: { score: number; comment: string };
+  bulletLength: { score: number; comment: string };
+  buzzwords: { score: number; comment: string };
+  pronouns: { score: number; comment: string };
+  sectionCompleteness: { score: number; comment: string };
+}
+
+export async function analyzeCVDimensions(cvText: string): Promise<DimensionalScores> {
+  return retryWithBackoff(async () => {
+    try {
+      const systemPrompt = `You are an expert CV analyzer conducting a comprehensive 10-dimensional quality assessment.
+
+Analyze the CV across these dimensions (each scored 0-10):
+
+1. **Action Verbs**: Use of strong action verbs to describe actions and accomplishments. Score = max(0, 10 - # of bullets without action verbs)
+2. **Methodology**: Include methodologies or strategies explaining HOW results were achieved. Score = max(0, 10 - # of bullets without methodology)
+3. **Accomplishments**: Emphasis on results rather than duties. Score = max(0, 10 - # of bullets that don't highlight accomplishments)
+4. **Quantification**: Use of numbers and metrics to demonstrate impact. Score = max(0, 10 - # of bullets without quantified achievements)
+5. **Verb Diversity**: Avoid duplicate action verbs. Score = max(0, 10 - # of repetitions)
+6. **Spelling & Grammar**: Accuracy in spelling and appropriate tense usage. Score = max(0, 10 - # of errors)
+7. **Bullet Length**: Each bullet should be 15-30 words (enough information, not overcomplicated). Score = max(0, 10 - # of bullets with wrong length)
+8. **Buzzwords**: Avoidance of buzzwords and clichés. Score = max(0, 10 - # of buzzwords/clichés)
+9. **Pronouns**: Avoid personal pronouns (I, me, my). Score = max(0, 10 - # of personal pronouns used)
+10. **Section Completeness**: Presence of recommended sections (Summary, Skills emphasized for technical roles). Score = 10 if all present, else 0
+
+For each dimension, provide:
+- score: numeric value 0-10
+- comment: brief explanation (1-2 sentences) of what's working well or needs improvement
+
+Return JSON in this exact format:
+{
+  "actionVerbs": { "score": number, "comment": string },
+  "methodology": { "score": number, "comment": string },
+  "accomplishments": { "score": number, "comment": string },
+  "quantification": { "score": number, "comment": string },
+  "verbDiversity": { "score": number, "comment": string },
+  "spellingGrammar": { "score": number, "comment": string },
+  "bulletLength": { "score": number, "comment": string },
+  "buzzwords": { "score": number, "comment": string },
+  "pronouns": { "score": number, "comment": string },
+  "sectionCompleteness": { "score": number, "comment": string }
+}`;
+
+      const response = await ai.models.generateContent({
+        model: "gemini-2.0-flash",
+        config: {
+          systemInstruction: systemPrompt,
+          responseMimeType: "application/json"
+        },
+        contents: `Analyze this CV across all 10 dimensions:\n\n${cvText}`
+      });
+
+      const rawJson = response.text;
+      if (!rawJson) {
+        throw new Error("Empty response from Gemini");
+      }
+
+      const data: DimensionalScores = JSON.parse(rawJson);
+      
+      // Ensure scores are within bounds
+      const dimensions = Object.keys(data) as Array<keyof DimensionalScores>;
+      dimensions.forEach(dim => {
+        data[dim].score = Math.max(0, Math.min(10, data[dim].score));
+      });
+      
+      return data;
+    } catch (error) {
+      console.error("Dimensional analysis error:", error);
+      throw new Error(`Failed to analyze CV dimensions: ${error}`);
+    }
+  });
+}
+
+export interface BulletPointAnalysis {
+  experienceTitle: string;
+  bullets: Array<{
+    original: string;
+    problems: string[];
+    improved: string;
+  }>;
+}
+
+export async function analyzeBulletPoints(cvText: string): Promise<BulletPointAnalysis[]> {
+  return retryWithBackoff(async () => {
+    try {
+      const systemPrompt = `You are an expert CV improvement specialist. Analyze each work experience and provide detailed feedback on EVERY bullet point.
+
+For each work experience:
+1. Identify the job title
+2. For EACH bullet point, analyze:
+   - What problems exist (weak verbs, no metrics, duties not accomplishments, etc.)
+   - Provide an improved version that:
+     * Starts with a strong action verb
+     * Explains the methodology/how it was done
+     * Emphasizes the accomplishment/result
+     * Includes quantification where possible
+     * Is 15-30 words long
+
+Return JSON array with this format:
+[
+  {
+    "experienceTitle": "Job Title at Company",
+    "bullets": [
+      {
+        "original": "original bullet text",
+        "problems": ["specific issue 1", "specific issue 2"],
+        "improved": "improved version with action verb, methodology, metrics, and results"
+      }
+    ]
+  }
+]`;
+
+      const response = await ai.models.generateContent({
+        model: "gemini-2.0-flash",
+        config: {
+          systemInstruction: systemPrompt,
+          responseMimeType: "application/json"
+        },
+        contents: `Analyze all bullet points in this CV:\n\n${cvText}`
+      });
+
+      const rawJson = response.text;
+      if (!rawJson) {
+        throw new Error("Empty response from Gemini");
+      }
+
+      const data: BulletPointAnalysis[] = JSON.parse(rawJson);
+      return data;
+    } catch (error) {
+      console.error("Bullet point analysis error:", error);
+      throw new Error(`Failed to analyze bullet points: ${error}`);
+    }
+  });
+}
+
+export interface JobMatchDetails {
+  requiredSkills: string[];
+  matchingSkills: string[];
+  missingSkills: string[];
+  tailoringTips: Array<{
+    section: string;
+    suggestion: string;
+    example?: string;
+  }>;
+}
+
+export async function analyzeJobMatchDetailed(cvText: string, jobPosting: string): Promise<JobMatchDetails> {
+  return retryWithBackoff(async () => {
+    try {
+      const systemPrompt = `You are an expert job matching and CV tailoring specialist.
+
+Analyze how the CV aligns with the job posting and provide:
+
+1. **Required Skills**: List core hard skills and responsibilities from the job description
+2. **Matching Skills**: Which required skills the candidate already has in their CV
+3. **Missing Skills**: Which required skills are absent from the CV
+4. **Tailoring Tips**: Specific suggestions to improve the CV for this job
+
+Tailoring tips should include:
+- How to rewrite the summary to align with the target role
+- Which hard skills to integrate into the skills section
+- How to weave required skills into existing work experience bullets
+- Specific examples when possible
+
+Return JSON in this exact format:
+{
+  "requiredSkills": ["skill1", "skill2"],
+  "matchingSkills": ["skill1"],
+  "missingSkills": ["skill2"],
+  "tailoringTips": [
+    {
+      "section": "Summary|Skills|Experience",
+      "suggestion": "detailed suggestion",
+      "example": "optional example"
+    }
+  ]
+}`;
+
+      const response = await ai.models.generateContent({
+        model: "gemini-2.0-flash",
+        config: {
+          systemInstruction: systemPrompt,
+          responseMimeType: "application/json"
+        },
+        contents: `Job Posting:\n${jobPosting}\n\nCV:\n${cvText}`
+      });
+
+      const rawJson = response.text;
+      if (!rawJson) {
+        throw new Error("Empty response from Gemini");
+      }
+
+      const data: JobMatchDetails = JSON.parse(rawJson);
+      return data;
+    } catch (error) {
+      console.error("Detailed job match analysis error:", error);
+      throw new Error(`Failed to analyze detailed job match: ${error}`);
+    }
+  });
+}
