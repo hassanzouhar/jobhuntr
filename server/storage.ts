@@ -2,15 +2,19 @@ import {
   users,
   analyses,
   cvs,
+  cvSectionAnalyses,
   type User,
   type UpsertUser,
   type Analysis,
   type InsertAnalysis,
   type CV,
   type InsertCV,
+  type CVSectionAnalysis,
+  type InsertCVSectionAnalysis,
 } from "@shared/schema";
 import { db } from "./db";
-import { eq, desc, and, inArray } from "drizzle-orm";
+import { eq, desc, and, inArray, isNull } from "drizzle-orm";
+import crypto from "crypto";
 
 export interface IStorage {
   // User operations (required for Replit Auth)
@@ -32,6 +36,12 @@ export interface IStorage {
   getCV(id: string, userId: string): Promise<CV | undefined>;
   updateCV(id: string, userId: string, updates: Partial<InsertCV>): Promise<CV>;
   deleteCV(id: string, userId: string): Promise<void>;
+  
+  // CV Section Analysis operations
+  upsertSectionAnalysis(analysis: InsertCVSectionAnalysis): Promise<CVSectionAnalysis>;
+  getSectionAnalysis(cvId: string, sectionType: string, sectionIndex: number | null): Promise<CVSectionAnalysis | undefined>;
+  getCvSectionAnalyses(cvId: string): Promise<CVSectionAnalysis[]>;
+  deleteSectionAnalysesByCv(cvId: string): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -197,6 +207,87 @@ export class DatabaseStorage implements IStorage {
       .delete(cvs)
       .where(and(eq(cvs.id, id), eq(cvs.userId, userId)));
   }
+  
+  // CV Section Analysis operations
+  async upsertSectionAnalysis(analysisData: InsertCVSectionAnalysis): Promise<CVSectionAnalysis> {
+    const { cvId, sectionType, sectionIndex } = analysisData;
+    
+    // Check if analysis exists for this section
+    const existing = await this.getSectionAnalysis(cvId, sectionType, sectionIndex ?? null);
+    
+    if (existing) {
+      // Update existing analysis
+      const [updated] = await db
+        .update(cvSectionAnalyses)
+        .set({
+          ...analysisData,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(cvSectionAnalyses.cvId, cvId),
+            eq(cvSectionAnalyses.sectionType, sectionType),
+            sectionIndex !== null && sectionIndex !== undefined
+              ? eq(cvSectionAnalyses.sectionIndex, sectionIndex)
+              : isNull(cvSectionAnalyses.sectionIndex)
+          )
+        )
+        .returning();
+      return updated;
+    } else {
+      // Insert new analysis
+      const [inserted] = await db
+        .insert(cvSectionAnalyses)
+        .values(analysisData)
+        .returning();
+      return inserted;
+    }
+  }
+  
+  async getSectionAnalysis(
+    cvId: string,
+    sectionType: string,
+    sectionIndex: number | null
+  ): Promise<CVSectionAnalysis | undefined> {
+    const [analysis] = await db
+      .select()
+      .from(cvSectionAnalyses)
+      .where(
+        and(
+          eq(cvSectionAnalyses.cvId, cvId),
+          eq(cvSectionAnalyses.sectionType, sectionType),
+          sectionIndex !== null
+            ? eq(cvSectionAnalyses.sectionIndex, sectionIndex)
+            : isNull(cvSectionAnalyses.sectionIndex)
+        )
+      );
+    return analysis;
+  }
+  
+  async getCvSectionAnalyses(cvId: string): Promise<CVSectionAnalysis[]> {
+    return await db
+      .select()
+      .from(cvSectionAnalyses)
+      .where(eq(cvSectionAnalyses.cvId, cvId))
+      .orderBy(desc(cvSectionAnalyses.updatedAt));
+  }
+  
+  async deleteSectionAnalysesByCv(cvId: string): Promise<void> {
+    await db
+      .delete(cvSectionAnalyses)
+      .where(eq(cvSectionAnalyses.cvId, cvId));
+  }
+}
+
+// Utility function for content hashing (SHA-256)
+export function computeContentHash(content: string): string {
+  // Normalize content: trim, collapse multiple spaces, lowercase for consistent hashing
+  const normalized = content
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+  
+  return crypto.createHash('sha256').update(normalized).digest('hex');
 }
 
 export const storage = new DatabaseStorage();
